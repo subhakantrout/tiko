@@ -1,0 +1,21 @@
+{
+  "name": "Tiko",
+  "identifier": "app.tiko.desktop",
+  "version": "1.0.0",
+  "out": "../outputs",
+  "icon": "assets/icon-macos.png",
+  "resources": ["../LICENSE", "../licenses"],
+  "android": {
+    "adaptiveIcon": {
+      "foreground": "assets/icon-android.png",
+      "background": "#1e1b4b"
+    }
+  },
+  "linux": {
+    "comment": "Native desktop charting and order-flow terminal",
+    "categories": ["Office", "Finance"],
+    "webview": false,
+    "command": "tiko",
+    "formats": ["deb", "rpm", "pkgbuild"]
+  }
+}

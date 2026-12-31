@@ -1,0 +1,131 @@
+// Package market turns quote and exchange APIs into one candle shape.
+package market
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Bar is one candle. T is the open time in Unix milliseconds. Buy is the
+// volume of the trades taking an ask, where Binance tells it, else 0.
+type Bar struct {
+	T          int64
+	O, H, L, C float64
+	V          float64
+	Buy        float64
+}
+
+// A Feed is where a market's bars and quotes come from: Binance for its spot
+// pairs and its perpetuals, Yahoo for CME futures and US stocks.
+type Feed interface {
+	Klines(ctx context.Context, symbol, interval string, end int64, limit int) ([]Bar, error)
+	Stream(ctx context.Context, symbol, interval string, fn func(bar Bar, closed bool, at int64)) error
+	Symbols(ctx context.Context, names ...string) ([]Symbol, error)
+	Watch(ctx context.Context, symbols []string, fn func(Ticker)) error
+}
+
+var (
+	_ Feed = Binance{}
+	_ Feed = Yahoo{}
+	_ Feed = Perp{}
+	_ Feed = (*TqSdk)(nil)
+	_ Feed = Oanda{}
+	_ Feed = Biquote{}
+	_ Feed = Exness{}
+	_ Feed = MT5{}
+	_ Feed = History{}
+)
+
+func get(ctx context.Context, c *http.Client, u string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	return send(c, req)
+}
+
+var defaultHTTPClient = &http.Client{Timeout: 30 * time.Second}
+
+const maxHTTPBody = 32 << 20
+
+// send sends req through c, as a browser would unless req names its own
+// user agent, and reads the answer: a *StatusError for one other than 200.
+func send(c *http.Client, req *http.Request) ([]byte, error) {
+	if c == nil {
+		c = defaultHTTPClient
+	}
+	if d, ok := resting(c, req.URL.Host); ok {
+		return nil, restingError(req.URL.Host, d)
+	}
+	// Yahoo answers 429 to curl's and Go's default user agents.
+	if req.Header.Get("User-Agent") == "" {
+		req.Header.Set("User-Agent", "Mozilla/5.0")
+	}
+	if u := req.URL.String(); strings.Contains(u, ".eastmoney.com/") || strings.Contains(u, "/api/qt/") {
+		// As Eastmoney's own quote pages ask: it shuts out who asks otherwise
+		// and too much.
+		req.Header.Set("Referer", "https://quote.eastmoney.com/")
+	}
+	res, err := c.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxHTTPBody+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > maxHTTPBody {
+		return nil, fmt.Errorf("response from %s exceeds %d MiB limit", req.URL.Host, maxHTTPBody>>20)
+	}
+	if res.StatusCode != http.StatusOK {
+		se := &StatusError{Code: res.StatusCode, Text: fmt.Sprintf("%s: %.300s", res.Status, body), RetryAfter: retryAfter(res.Header)}
+		if se.Throttled() {
+			se.RetryAfter = se.restFor()
+		}
+		noteThrottle(c, req.URL.Host, se)
+		return nil, se
+	}
+	return body, nil
+}
+
+// StatusError is an answer other than 200: its code, what it said, and how
+// long it asked to be left alone, if it did.
+type StatusError struct {
+	Code       int
+	Text       string
+	RetryAfter time.Duration
+}
+
+func (e *StatusError) Error() string { return e.Text }
+
+// A pollDelay waits after each response, so a slow request never shortens
+// the interval before the next one. Each feed loop owns its timer.
+type pollDelay struct{ timer *time.Timer }
+
+func (p *pollDelay) wait(ctx context.Context, d time.Duration) error {
+	if p.timer == nil {
+		p.timer = time.NewTimer(d)
+	} else {
+		p.timer.Reset(d)
+	}
+	select {
+	case <-ctx.Done():
+		p.timer.Stop()
+		return ctx.Err()
+	case <-p.timer.C:
+		return nil
+	}
+}
+
+func retryAfter(h http.Header) time.Duration {
+	if s, err := strconv.Atoi(h.Get("Retry-After")); err == nil && s > 0 {
+		return time.Duration(s) * time.Second
+	}
+	return 0
+}

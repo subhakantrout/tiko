@@ -1,0 +1,451 @@
+package main
+
+import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+
+	"candle/lang"
+	"candle/market"
+	"candle/pine"
+)
+
+// The user's own indicators: Pine scripts in the indicators folder beside
+// the settings. Tiko looks at the folder every second and a half; what
+// is new there while it runs goes onto the chart, so that an agent writing
+// a script there puts it before the user; what changes is worked out
+// again. The folder's README tells an agent what Tiko runs, and
+// _status.json, which Tiko keeps, whether each script does.
+
+// customs are the scripts in the folder, by key ("pine:" and the file's
+// name), as last read.
+var customs = map[string]*indKind{}
+
+// customKind is the user's script keyed key; one that is gone draws
+// nothing, its indicators keeping their settings till it comes back.
+func customKind(key string) *indKind {
+	if !isScriptKey(key) {
+		return nil
+	}
+	if k := customs[key]; k != nil {
+		return k
+	}
+	name := strings.TrimPrefix(key, "pine:")
+	return &indKind{key: key, short: name, name: name, category: "Custom", broken: lang.F("Script file %s.pine not found", name)}
+}
+
+// customList is the user's scripts in the order of their names.
+func customList() []*indKind {
+	keys := make([]string, 0, len(customs))
+	for k := range customs {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	out := make([]*indKind, len(keys))
+	for i, k := range keys {
+		out[i] = customs[k]
+	}
+	return out
+}
+
+func scriptKey(file string) string {
+	return "pine:" + strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
+}
+
+// scriptFile is a script as the folder holds it.
+type scriptFile struct {
+	path, src string
+	mod       time.Time
+	size      int64
+}
+
+// readScripts reads the scripts in dir whose files are not as in known.
+func readScripts(dir string, known map[string]scriptFile) (map[string]scriptFile, bool) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, len(known) > 0
+	}
+	out := map[string]scriptFile{}
+	changed := false
+	for _, e := range ents {
+		if e.IsDir() || !strings.EqualFold(filepath.Ext(e.Name()), ".pine") || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		p := filepath.Join(dir, e.Name())
+		f := scriptFile{path: p, mod: info.ModTime(), size: info.Size()}
+		if old, ok := known[p]; ok && old.mod.Equal(f.mod) && old.size == f.size {
+			out[p] = old
+			continue
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		f.src = string(data)
+		out[p], changed = f, true
+	}
+	return out, changed || len(out) != len(known)
+}
+
+// compileFile is the kind a script file makes: broken, with why, when it
+// does not compile.
+func compileFile(f scriptFile, before *indKind) *indKind {
+	key := scriptKey(f.path)
+	name := strings.TrimPrefix(key, "pine:")
+	s, err := pine.Compile(strings.TrimPrefix(f.src, "\ufeff"))
+	if err != nil {
+		k := &indKind{key: key, short: name, name: name, category: "Custom", custom: f.path, broken: errorText(f.src, err)}
+		if before != nil { // its pane stays as it was
+			k.pane = before.pane
+		}
+		return k
+	}
+	k := scriptKind(key, s, "Custom", name)
+	k.custom = f.path
+	return &k
+}
+
+// errorText is a script's error with the line it is on.
+func errorText(src string, err error) string {
+	if e, ok := err.(*pine.Error); ok {
+		return lang.F("Line %d: %s", pine.Line(src, e.Start), e.Msg)
+	}
+	return err.Error()
+}
+
+// history reads the minutes the user keeps in history, beside the settings.
+func (a *application) history() market.History {
+	if a.file == "" {
+		return market.History{}
+	}
+	return market.History{Dir: filepath.Join(filepath.Dir(a.file), "history")}
+}
+
+func (a *application) indicatorsDir() string {
+	if a.indDir != "" || a.file == "" {
+		return a.indDir
+	}
+	return filepath.Join(filepath.Dir(a.file), "indicators")
+}
+
+// watchScripts reads the folder now, and again whenever it changes.
+func (a *application) watchScripts() {
+	dir := a.indicatorsDir()
+	if dir == "" {
+		return
+	}
+	os.MkdirAll(dir, 0o755)
+	writeReadme(dir)
+	files, _ := readScripts(dir, nil)
+	a.takeScripts(files, true)
+	ctx := a.lifecycleCtx()
+	a.spawn(func() {
+		t := time.NewTicker(1500 * time.Millisecond)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+			next, changed := readScripts(dir, files)
+			if !changed {
+				continue
+			}
+			files = next
+			a.post(func() {
+				if ctx.Err() == nil {
+					a.takeScripts(next, false)
+				}
+			})
+		}
+	})
+}
+
+// takeScripts makes the files read the scripts Tiko knows. New ones, read
+// after the first time, go onto the chart, a few at a time.
+func (a *application) takeScripts(files map[string]scriptFile, first bool) {
+	next := map[string]*indKind{}
+	var added []*indKind
+	for _, f := range files {
+		key := scriptKey(f.path)
+		old := customs[key]
+		if old != nil && old.custom == f.path && old.rev == f.mod.UnixNano()+f.size {
+			next[key] = old
+			continue
+		}
+		k := compileFile(f, old)
+		k.rev = f.mod.UnixNano() + f.size
+		next[key] = k
+		if old == nil && !first && !a.ownSave[key] && !a.onAnyChart(key) {
+			added = append(added, k)
+		}
+	}
+	customs = next
+	a.ownSave = nil
+	a.everyIndicator(func(ind *indicator) { // their inputs may have changed
+		if isScriptKey(ind.Kind) {
+			ind.fix()
+		}
+	})
+	slices.SortFunc(added, func(x, y *indKind) int { return cmp.Compare(x.key, y.key) })
+	switch {
+	case len(added) > 3:
+		a.notify(lang.F("%d new indicators in the folder: add them from Indicators › Custom", len(added)), "")
+	case len(added) > 0:
+		for _, k := range added {
+			if k.broken != "" {
+				a.notify(lang.F("“%s” has an error: %s", k.name, k.broken), k.key)
+				continue
+			}
+			a.addIndicator(k)
+			a.notify(lang.F("Added “%s” to the chart", k.name), "")
+		}
+	}
+	a.scriptsChanged()
+}
+
+// scriptsChanged tells the folder's status, the search and the charts of
+// the scripts as they are now, not leaving a chart to its next tick.
+func (a *application) scriptsChanged() {
+	a.writeStatus()
+	a.searchGen++
+	for _, cl := range a.windowCells() {
+		cl.repaintData()
+		if cl.legendRevision != nil {
+			cl.legendRevision.Set(cl.legendRevision.Peek() + 1)
+		}
+	}
+}
+
+// notice is a word on the chart for a moment: what came into the folder.
+type notice struct {
+	text string
+	edit string // the script it is about, to open in the editor
+	at   time.Time
+}
+
+func (a *application) notify(text, edit string) {
+	a.notices = append(a.notices, notice{text: text, edit: edit, at: a.chartTime()})
+	if len(a.notices) > 3 {
+		a.notices = a.notices[len(a.notices)-3:]
+	}
+	a.publishUI()
+}
+
+// saveScript writes src to the script keyed key, or a new file named after
+// its title when key is "", and reads it at once. It returns the key.
+func (a *application) saveScript(key, src string) (string, error) {
+	dir := a.indicatorsDir()
+	if dir == "" {
+		return "", errors.New(lang.T("No folder for indicators"))
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	var file string
+	if k := customs[key]; k != nil && k.custom != "" {
+		file = k.custom
+	} else {
+		name := lang.T("My indicator")
+		if s, err := pine.Compile(src); err == nil {
+			name = s.Title
+		}
+		file = freeName(dir, fileName(name))
+	}
+	return a.writeScript(file, src)
+}
+
+// writeScript writes src to file, in the scripts' folder, and reads it at
+// once. It returns the script's key.
+func (a *application) writeScript(file, src string) (string, error) {
+	if err := writeAtomic(file, []byte(src), 0o644); err != nil {
+		return "", err
+	}
+	key := scriptKey(file)
+	info, _ := os.Stat(file)
+	f := scriptFile{path: file, src: src}
+	if info != nil {
+		f.mod, f.size = info.ModTime(), info.Size()
+	}
+	k := compileFile(f, customs[key])
+	k.rev = f.mod.UnixNano() + f.size
+	next := map[string]*indKind{}
+	for kk, v := range customs {
+		next[kk] = v
+	}
+	next[key] = k
+	customs = next
+	if a.ownSave == nil {
+		a.ownSave = map[string]bool{}
+	}
+	a.ownSave[key] = true // the watcher will find it: it is not new to the user
+	a.everyIndicator(func(ind *indicator) {
+		if ind.Kind == key {
+			ind.fix()
+		}
+	})
+	a.scriptsChanged()
+	return key, nil
+}
+
+// fileName is a title made fit to name a file.
+func fileName(title string) string {
+	title = strings.Map(func(r rune) rune {
+		if strings.ContainsRune(`/\:*?"<>|`, r) || r < 32 {
+			return '_'
+		}
+		return r
+	}, strings.TrimSpace(title))
+	title = strings.Trim(title, ". ")
+	if title == "" {
+		title = lang.T("My indicator")
+	}
+	return shorten(title, 60)
+}
+
+// freeName is dir/name.pine, or name 2, name 3… while that is taken.
+func freeName(dir, name string) string {
+	p := filepath.Join(dir, name+".pine")
+	for n := 2; ; n++ {
+		if _, err := os.Stat(p); err != nil && customs[scriptKey(p)] == nil {
+			return p
+		}
+		p = filepath.Join(dir, fmt.Sprintf("%s %d.pine", name, n))
+	}
+}
+
+// deleteScript moves the script to the trash and takes its indicators off
+// the chart.
+func (a *application) deleteScript(key string) error {
+	k := customs[key]
+	if k == nil || k.custom == "" {
+		return nil
+	}
+	if err := trashFile(k.custom); err != nil {
+		return err
+	}
+	next := map[string]*indKind{}
+	for kk, v := range customs {
+		if kk != key {
+			next[kk] = v
+		}
+	}
+	customs = next
+	for _, c := range a.allCells() { // off every chart, those the layout and the tabs hide too
+		a.on(c, func() {
+			for _, ind := range slices.Clone(a.indicators) {
+				if ind.Kind == key {
+					a.deleteIndicator(ind.ID)
+				}
+			}
+		})
+	}
+	a.writeStatus()
+	a.searchGen++
+	return nil
+}
+
+var trashFile = func(path string) error { return mygo.Shell.TrashItem(path) }
+
+// importClipboard adds the script on the clipboard: to the folder and the
+// chart when it runs, else to the editor to be put right.
+func (a *application) importClipboard() {
+	src := strings.TrimSpace(readClipboard())
+	if src == "" {
+		a.notify(lang.T("The clipboard holds no text: copy an indicator's code on TradingView or in an editor first"), "")
+		return
+	}
+	if _, err := pine.Compile(src); err != nil {
+		a.openEditor("", src)
+		return
+	}
+	key, err := a.saveScript("", src+"\n")
+	if err != nil {
+		a.notify(lang.F("Not saved: %s", err.Error()), "")
+		return
+	}
+	k, _ := kindOf(key)
+	a.addIndicator(k)
+	a.notify(lang.F("Imported “%s” from the clipboard and added it to the chart", k.name), "")
+}
+
+var readClipboard = func() string { return mygo.Clipboard.ReadText() }
+
+// writeStatus writes _status.json: whether each script runs, and if not
+// why, for an agent writing them.
+func (a *application) writeStatus() {
+	dir := a.indicatorsDir()
+	if dir == "" {
+		return
+	}
+	type entry struct {
+		Key      string   `json:"key"`
+		Title    string   `json:"title"`
+		OK       bool     `json:"ok"`
+		Error    string   `json:"error,omitempty"`
+		Overlay  bool     `json:"overlay"`
+		Inputs   []string `json:"inputs,omitempty"`
+		Plots    []string `json:"plots,omitempty"`
+		Warnings []string `json:"warnings,omitempty"`
+		OnChart  bool     `json:"on_chart"`
+	}
+	st := struct {
+		Updated string           `json:"updated"`
+		Files   map[string]entry `json:"files"`
+	}{Updated: time.Now().Format(time.RFC3339), Files: map[string]entry{}}
+	for _, k := range customList() {
+		e := entry{Key: k.key, Title: k.name, OK: k.broken == "", Error: k.broken, Overlay: !k.pane}
+		for _, p := range k.params {
+			e.Inputs = append(e.Inputs, p.name)
+		}
+		for _, p := range k.plots {
+			e.Plots = append(e.Plots, p.name)
+		}
+		if k.script != nil {
+			for _, w := range k.script.Warnings {
+				e.Warnings = append(e.Warnings, errorText(k.script.Source(), w))
+			}
+		}
+		e.OnChart = a.onAnyChart(k.key)
+		st.Files[filepath.Base(k.custom)] = e
+	}
+	data, _ := json.MarshalIndent(st, "", "  ")
+	tmp := filepath.Join(dir, "_status.json.tmp")
+	if os.WriteFile(tmp, data, 0o644) == nil {
+		os.Rename(tmp, filepath.Join(dir, "_status.json"))
+	}
+}
+
+// readmeText is the folder's English README. Its first line holds a hash of
+// the text, so any change makes a new first line.
+func readmeText() string {
+	text := readmeEn
+	sum := sha256.Sum256([]byte(text))
+	return fmt.Sprintf("<!-- tiko-indicators-readme %x -->\n", sum[:6]) + text
+}
+
+// writeReadme puts the folder's README there over any other text: an older
+// one, or one in the other language. Its first line says which it is.
+func writeReadme(dir string) {
+	text := readmeText()
+	first, _, _ := strings.Cut(text, "\n")
+	p := filepath.Join(dir, "README.md")
+	if data, err := os.ReadFile(p); err == nil && strings.HasPrefix(string(data), first+"\n") {
+		return
+	}
+	os.WriteFile(p, []byte(text), 0o644)
+}

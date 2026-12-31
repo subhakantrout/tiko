@@ -1,0 +1,36 @@
+//@version=6
+indicator("Vegas Tunnel", "Vegas", overlay = true)
+
+// EMA144/169 form the medium-term tunnel, EMA576/676 form the 4x long-term tunnel,
+// and EMA12 acts as a breakout filter. Tunnel direction shows the trend.
+
+lenFast  = input.int(12,  "Filter EMA", minval = 1, group = "Lengths")
+lenMid1  = input.int(144, "Tunnel Fast EMA", minval = 1, group = "Lengths")
+lenMid2  = input.int(169, "Tunnel Slow EMA", minval = 1, group = "Lengths")
+lenLong1 = input.int(576, "Long Tunnel Fast EMA", minval = 1, group = "Lengths")
+lenLong2 = input.int(676, "Long Tunnel Slow EMA", minval = 1, group = "Lengths")
+showLong   = input.bool(true, "Show Long Tunnel 576/676", group = "Display")
+showFilter = input.bool(true, "Show Filter EMA12", group = "Display")
+
+colBull = input.color(#089981, "Bullish Color", group = "Colors")
+colBear = input.color(#F23645, "Bearish Color", group = "Colors")
+
+emaFast = ta.ema(close, lenFast)
+emaM1   = ta.ema(close, lenMid1)
+emaM2   = ta.ema(close, lenMid2)
+emaL1   = ta.ema(close, lenLong1)
+emaL2   = ta.ema(close, lenLong2)
+
+bullMid  = emaM1 > emaM2
+bullLong = emaL1 > emaL2
+midCol   = bullMid ? colBull : colBear
+longCol  = bullLong ? colBull : colBear
+
+pFast = plot(showFilter ? emaFast : na, "Filter EMA12", color = color.new(chart.fg_color, 25), linewidth = 1)
+pM1   = plot(emaM1, "Tunnel EMA144", color = midCol, linewidth = 2)
+pM2   = plot(emaM2, "Tunnel EMA169", color = midCol, linewidth = 2)
+fill(pM1, pM2, color = bullMid ? color.new(colBull, 65) : color.new(colBear, 65), title = "Vegas Tunnel")
+
+pL1 = plot(showLong ? emaL1 : na, "Long Tunnel EMA576", color = longCol, linewidth = 1)
+pL2 = plot(showLong ? emaL2 : na, "Long Tunnel EMA676", color = longCol, linewidth = 1)
+fill(pL1, pL2, color = bullLong ? color.new(colBull, 78) : color.new(colBear, 78), title = "Long Tunnel")

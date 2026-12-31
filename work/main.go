@@ -1,0 +1,246 @@
+//go:build !signalbot
+
+// Command candle is a candlestick chart of Binance's spot markets.
+package main
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+	_ "time/tzdata" // the zones the settings offer, on machines without Go
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"candle/lang"
+	"candle/market"
+	"candle/secret"
+)
+
+func main() {
+	if !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
+	hideAppFiles()
+	file := settingsPath()
+	if file != "" {
+		if vault = secret.System(filepath.Dir(file)); onDevice {
+			vault = secret.Memoize(deviceSecrets{})
+		}
+	}
+	// MyGo's updater asks GitHub with http.DefaultClient: the proxy for it too.
+	http.DefaultTransport.(*http.Transport).Proxy = market.Proxy
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	bin := market.Binance{HTTP: &http.Client{Transport: tr, Timeout: 30 * time.Second}}
+	var win *mygo.Window
+	_, missingCfg := os.Stat(file)
+	set := loadSettings(file)
+	// Fresh installs start on live keyless Bybit spot instead of unprefixed Binance.
+	if os.IsNotExist(missingCfg) && len(set.Charts) == 1 && set.Charts[0].Symbol == "BTCUSDT" {
+		set.Charts[0].Symbol = "BYBIT:BTCUSDT"
+	}
+	// Goroutines can post before WhenReady below has made win (seen on
+	// Windows); WhenReady queues them until then and runs them after it.
+	a := newApplication(set, file, bin, func(fn func()) {
+		mygo.App.WhenReady(func() { win.Update(fn) })
+	})
+	a.postModel = mygo.App.WhenReady
+	a.applyProxy()
+	a.east.MinuteHistory = true
+	a.upd = myGoUpdates()
+	a.icons.dir = iconDir()
+	a.notifyDesktop = func(title, body string) {
+		mygo.NewNotification(mygo.NotificationOptions{Title: title, Body: body}).Show()
+	}
+	a.alertSound, a.sendMail = newAlertSound(), sendMail
+	a.haptic = mygo.Haptics.Medium
+	a.openOS = openWindow
+	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.quitting = true })
+	if onDevice { // the system ends the app in the background without shutdown
+		mygo.App.OnDidResignActive(func() { saveSettings(a.file, a.current()) })
+	}
+	a.openBrowser = mygo.Shell.OpenExternal
+	a.toFront = func() {
+		if win != nil {
+			win.Show()
+			win.Focus()
+		}
+	}
+	a.syncer.client, a.syncer.hasGoogle = googleClientHere()
+	mygo.App.OnOpenURL(func(raw string) { mygo.App.WhenReady(func() { a.googleBack(raw) }) })
+	a.copyText = mygo.Clipboard.WriteText
+	a.copyImage = mygo.Clipboard.WriteImage
+	// save writes data where the user chooses, and says where: "" when canceled.
+	save := func(title, name string, data []byte, filters ...mygo.FileFilter) (string, error) {
+		if a.mobile { // Dialog.Save there only names a temporary file, out of the user's reach
+			dir, err := os.MkdirTemp("", "export")
+			if err != nil {
+				return "", err
+			}
+			defer os.RemoveAll(dir)
+			name = strings.ReplaceAll(name, "/", "_") // as an account's name may have
+			path := filepath.Join(dir, name)
+			if err := os.WriteFile(path, data, 0o644); err != nil {
+				return "", err
+			}
+			if to, err := mygo.Dialog.SaveCopy(path, name); err != nil || to == "" {
+				return "", err
+			}
+			return name, nil
+		}
+		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: title, DefaultPath: name, Filters: filters})
+		if err != nil || path == "" {
+			return "", err
+		}
+		return path, os.WriteFile(path, data, 0o644)
+	}
+	a.saveImage = func(name string, data []byte) (string, error) {
+		return save(lang.T("Save chart image"), name, data, mygo.FileFilter{Name: "PNG", Extensions: []string{"png"}})
+	}
+	a.saveCSV = func(name string, data []byte) (string, error) {
+		return save(lang.T("Export CSV data"), name, data, mygo.FileFilter{Name: "CSV", Extensions: []string{"csv"}})
+	}
+	readCapped := func(path string, maxBytes int64) ([]byte, error) {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+		if err != nil {
+			return nil, err
+		}
+		if int64(len(data)) > maxBytes {
+			return nil, errors.New(lang.T("File is too large to import"))
+		}
+		return data, nil
+	}
+	a.openCSV = func() ([]byte, error) {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: lang.T("Import strategy inputs"), Filters: []mygo.FileFilter{{Name: "CSV", Extensions: []string{"csv"}}}})
+		if err != nil || len(paths) == 0 {
+			return nil, err
+		}
+		return readCapped(paths[0], 16<<20)
+	}
+	a.saveXLSX = func(name string, data []byte) (string, error) {
+		return save(lang.T("Export Excel file"), name, data, mygo.FileFilter{Name: "Excel", Extensions: []string{"xlsx"}})
+	}
+	jsonFiles := []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}}
+	a.syncer.saveFile = func(name string, data []byte) (string, error) {
+		return save(lang.T("Export config"), name, data, jsonFiles...)
+	}
+	a.syncer.openFile = func() ([]byte, error) {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: lang.T("Import config"), Filters: jsonFiles})
+		if err != nil || len(paths) == 0 {
+			return nil, err
+		}
+		return readCapped(paths[0], 32<<20)
+	}
+	a.sharing.saveFile = func(name string, data []byte) (string, error) {
+		return save(lang.T("Export snapshot file"), name, data, jsonFiles...)
+	}
+	a.sharing.openFile = func() ([]byte, error) {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: lang.T("Import snapshot file"), Filters: jsonFiles})
+		if err != nil || len(paths) == 0 {
+			return nil, err
+		}
+		return readCapped(paths[0], 32<<20)
+	}
+	a.openTickers = func() ([]byte, error) {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: lang.T("Import symbols from file"), Filters: []mygo.FileFilter{{Name: lang.T("Text files"), Extensions: []string{"txt", "csv"}}}})
+		if err != nil || len(paths) == 0 {
+			return nil, err
+		}
+		return readCapped(paths[0], 4<<20)
+	}
+	a.syncer.pickDir = func() (string, error) {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: lang.T("Choose sync folder"), Directory: true, CreateDirectories: true})
+		if err != nil || len(paths) == 0 {
+			return "", err
+		}
+		return paths[0], nil
+	}
+	a.openMT5Exe = func() (string, error) {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:  win,
+			Title:   lang.T("Select MT5 terminal (terminal64.exe)"),
+			Filters: []mygo.FileFilter{{Name: "MetaTrader 5", Extensions: []string{"exe"}}},
+		})
+		if err != nil || len(paths) == 0 {
+			return "", err
+		}
+		return paths[0], nil
+	}
+	mygo.App.SetLanguages("en")
+	lang.Set("en")
+	a.lang = language{chosen: func() string { return "en" }, choose: func(string) {}}
+	mygo.App.OnLocaleChanged(func(string) {
+		lang.Set("en")
+		a.publishUI()
+		a.setMenu()
+	})
+	mygo.App.OnSecondInstance(func([]string, string) {
+		if win != nil {
+			win.Show()
+			win.Restore()
+			win.Focus()
+		}
+	})
+	mygo.App.WhenReady(func() {
+		// Capture the OS light/dark preference before overriding the window chrome
+		// theme to dark (so Chart.Theme == "System" still follows the OS).
+		initialSystemDark = mygo.Theme.IsDark()
+		applyTheme(set.Chart.Theme)
+		lang.Set("en")
+		a.setMenu()
+		win = mygo.NewWindow(mygo.WindowOptions{
+			Title: "Tiko", Width: 1320, Height: 820, MinWidth: 960, MinHeight: 560, StateKey: "main",
+			TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: tabBarHeight,
+			TrafficLightPosition: &mygo.Point{X: 13, Y: trafficLightY},
+			Content:              ui.View(a.render),
+		})
+		a.mainWindow().os = win
+		win.OnFocus(func() { a.activate(a.mainWindow()) })
+		win.OnClosed(func() { // the others go with it, and come back with it
+			a.quitting = true
+			a.shutdown()
+			for _, w := range a.windows[1:] {
+				if w.os != nil {
+					w.os.Destroy()
+				}
+			}
+			for _, p := range a.panels {
+				if p.os != nil {
+					p.os.Destroy()
+				}
+			}
+		})
+		a.start()
+		watchIsland(func(side islandSide) { a.post(func() { a.island = side; a.publishUI() }) })
+	})
+	if err := mygo.App.Run(); err != nil {
+		os.Exit(1)
+	}
+}
+
+// openWindow opens a window beside the main one, where it was last.
+func openWindow(o osWindowOptions) osWindow {
+	win := mygo.NewWindow(mygo.WindowOptions{
+		Title: o.title, Width: o.width, Height: o.height, MinWidth: 360, MinHeight: 320, StateKey: o.key,
+		TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: tabBarHeight,
+		TrafficLightPosition: &mygo.Point{X: 13, Y: trafficLightY},
+		Content:              ui.View(o.view),
+	})
+	win.OnFocus(o.focused)
+	win.OnClose(func(e *mygo.CloseEvent) {
+		if !o.mayClose() {
+			e.PreventDefault()
+		}
+	})
+	win.OnClosed(o.closed)
+	return win
+}

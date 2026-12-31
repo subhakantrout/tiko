@@ -1,0 +1,111 @@
+// This source code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © DojiEmoji — adapted for Tiko's Pine v6 engine.
+// Ported from https://www.tradingview.com/script/xYaiqwD8-Auto-Trendline-Indicator-based-on-fractals/
+
+//@version=6
+indicator("Auto Trendlines", "Trendlines", overlay = true, max_lines_count = 500)
+
+// ---------------------------------------------------------------------------
+// Fractals
+// ---------------------------------------------------------------------------
+var string G_FRACT = "Fractals"
+int n = input.int(10, "Fractal Period", minval = 2, maxval = 100, group = G_FRACT, tooltip = "An extreme over this many bars on each side forms a fractal; drawn at the fractal bar once confirmed.")
+bool showHL = input.bool(true, "HL Higher Low", group = G_FRACT)
+color colHL = input.color(#089981, "HL Color", group = G_FRACT, inline = "hl")
+bool showLL = input.bool(false, "LL Lower Low", group = G_FRACT)
+color colLL = input.color(color.gray, "LL Color", group = G_FRACT, inline = "ll")
+bool showLH = input.bool(true, "LH Lower High", group = G_FRACT)
+color colLH = input.color(#F23645, "LH Color", group = G_FRACT, inline = "lh")
+bool showHH = input.bool(false, "HH Higher High", group = G_FRACT)
+color colHH = input.color(color.gray, "HH Color", group = G_FRACT, inline = "hh")
+
+// ---------------------------------------------------------------------------
+// Auto trendlines
+// ---------------------------------------------------------------------------
+var string G_LINE = "Auto Trendlines"
+int keepPairs = input.int(3, "Trendline Pairs to Keep", minval = 1, maxval = 100, group = G_LINE, tooltip = "Keep the most recent lines per direction: one active line and faded historical lines.")
+color recentColor = input.color(color.purple, "Latest Trendline", group = G_LINE, inline = "recent")
+int recentWidth = input.int(2, "Latest Width", minval = 1, maxval = 5, group = G_LINE, inline = "recent")
+color prevColor = input.color(color.new(color.gray, 50), "Previous Trendlines", group = G_LINE, inline = "prev")
+int prevWidth = input.int(1, "Previous Width", minval = 1, maxval = 5, group = G_LINE, inline = "prev")
+string extendMode = input.string("Right", "Extend", options = ["Right", "Both ways"], group = G_LINE)
+int strExtend = extendMode == "Both ways" ? extend.both : extend.right
+bool showCrosses = input.bool(false, "Show Close Crosses", group = G_LINE, tooltip = "Mark crosses where close passes through the latest upper/lower trendline.")
+
+// Connect the latest two fractals of the same side; delete older lines past keepPairs.
+drawTrend(array<line> arr, int x1, float y1, int x2, float y2) =>
+    if not na(x1) and not na(y1) and not na(x2) and not na(y2)
+        line ln = line.new(x1, y1, x2, y2, xloc.bar_index, strExtend, color = recentColor, width = recentWidth)
+        arr.unshift(ln)
+        if arr.size() > 1
+            line.set_color(arr.get(1), prevColor)
+            line.set_width(arr.get(1), prevWidth)
+        while arr.size() > keepPairs
+            line.delete(arr.pop())
+
+var float recentDn1 = na
+var int iRecentDn1 = na
+var float recentDn2 = na
+var int iRecentDn2 = na
+var float recentUp1 = na
+var int iRecentUp1 = na
+var float recentUp2 = na
+var int iRecentUp2 = na
+var array<line> lnDn = array.new<line>()
+var array<line> lnUp = array.new<line>()
+
+// [1] excludes the confirmation bar so lines don't repaint intrabar.
+float ph = ta.pivothigh(n, n)[1]
+float pl = ta.pivotlow(n, n)[1]
+bool upFract = not na(ph)
+bool downFract = not na(pl)
+
+if downFract
+    recentDn2 := recentDn1
+    iRecentDn2 := iRecentDn1
+    recentDn1 := low[n + 1]
+    iRecentDn1 := bar_index - n - 1
+    drawTrend(lnDn, iRecentDn2, recentDn2, iRecentDn1, recentDn1)
+
+if upFract
+    recentUp2 := recentUp1
+    iRecentUp2 := iRecentUp1
+    recentUp1 := high[n + 1]
+    iRecentUp1 := bar_index - n - 1
+    drawTrend(lnUp, iRecentUp2, recentUp2, iRecentUp1, recentUp1)
+
+alertcondition(upFract or downFract, title = "New Trendline", message = "New trendline formed")
+
+// ---------------------------------------------------------------------------
+// Fractal markers
+// ---------------------------------------------------------------------------
+float hh = upFract and not na(recentUp2) and recentUp1 > recentUp2 ? high[n + 1] : na
+float lh = upFract and not na(recentUp2) and recentUp1 < recentUp2 ? high[n + 1] : na
+float hl = downFract and not na(recentDn2) and recentDn1 > recentDn2 ? low[n + 1] : na
+float ll = downFract and not na(recentDn2) and recentDn1 < recentDn2 ? low[n + 1] : na
+
+plotshape(showHH and not na(hh), style = shape.circle, size = size.tiny, offset = -(n + 1), title = "HH", text = "HH", location = location.abovebar, textcolor = colHH, color = na, editable = false)
+plotshape(showLH and not na(lh), style = shape.circle, size = size.tiny, offset = -(n + 1), title = "LH", text = "LH", location = location.abovebar, textcolor = colLH, color = na, editable = false)
+plotshape(showHL and not na(hl), style = shape.circle, size = size.tiny, offset = -(n + 1), title = "HL", text = "HL", location = location.belowbar, textcolor = colHL, color = na, editable = false)
+plotshape(showLL and not na(ll), style = shape.circle, size = size.tiny, offset = -(n + 1), title = "LL", text = "LL", location = location.belowbar, textcolor = colLL, color = na, editable = false)
+
+// ---------------------------------------------------------------------------
+// Crosses of the most recent support / resistance trendlines
+// ---------------------------------------------------------------------------
+getSlope(int xA, float yA, int xB, float yB) =>
+    (yB - yA) / (xB - xA)
+
+float mDn = getSlope(iRecentDn2, recentDn2, iRecentDn1, recentDn1)
+float yDn = mDn * (bar_index - iRecentDn1) + recentDn1
+float mUp = getSlope(iRecentUp2, recentUp2, iRecentUp1, recentUp1)
+float yUp = mUp * (bar_index - iRecentUp1) + recentUp1
+
+// Compare previous bar against the current trendline so switching lines isn't a false cross.
+crossed(float y, float m) =>
+    close > y and close[1] <= y - m or close < y and close[1] >= y - m
+bool crossUpper = crossed(yUp, mUp)
+bool crossLower = crossed(yDn, mDn)
+plotshape(showCrosses and crossUpper, title = "Upper Line Cross", style = shape.xcross, location = location.belowbar, color = color.new(color.blue, 50), size = size.small)
+plotshape(showCrosses and crossLower, title = "Lower Line Cross", style = shape.xcross, location = location.abovebar, color = color.new(#F23645, 50), size = size.small)
+
+alertcondition(crossUpper or crossLower, title = "Trendline Crossed", message = "Trendline crossed")

@@ -1,0 +1,10 @@
+//@version=6
+indicator("Volume Weighted Average Price", "VWAP", overlay = true)
+src = input.source(hlc3, "Source")
+showBands = input.bool(false, "Show Standard Deviation Bands")
+mult = input.float(1.0, "Band Multiplier", minval = 0, step = 0.5)
+[vwap, upper, lower] = ta.vwap(src, timeframe.change("D"), mult)
+plot(vwap, "VWAP", color = #2962FF)
+u = plot(showBands ? upper : na, "Upper", color = #4CAF50)
+l = plot(showBands ? lower : na, "Lower", color = #4CAF50)
+fill(u, l, color = color.new(color.green, 95), title = "Bands Background")

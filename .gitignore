@@ -1,0 +1,14 @@
+.alma-snapshots
+outputs/
+*.exe
+*.exe~
+*.lnk
+*.log
+.DS_Store
+work/candle
+work/googleapp/desktop-secret
+work/.mygo/
+tools/mt5_bridge/.venv/
+tools/mt5_bridge/mt5_bridge_state.json
+**/__pycache__/
+*.pyc

@@ -1,0 +1,1130 @@
+package pine
+
+import (
+	"strconv"
+	"strings"
+)
+
+// The syntax tree.
+
+type expr interface{ at() token }
+
+type (
+	numLit   struct{ t token }
+	strLit   struct{ t token }
+	colorLit struct{ t token }
+	boolLit  struct {
+		t token
+		v bool
+	}
+	naLit   struct{ t token }
+	nameRef struct{ t token } // a variable or a built-in one, as close or ta.tr
+	callX   struct {
+		t    token // the function's name
+		fn   string
+		args []argX
+		recv expr // what a method is called on, as lines.shift() in lines.shift().delete(); nil for a function
+	}
+	indexX struct {
+		t      token
+		x, off expr
+	}
+	unaryX struct {
+		t  token
+		op string
+		x  expr
+	}
+	binaryX struct {
+		t    token
+		op   string
+		l, r expr
+	}
+	ternaryX struct {
+		t       token
+		c, a, b expr
+	}
+	tupleX struct {
+		t  token
+		xs []expr
+	}
+	ifX struct {
+		t      token
+		conds  []expr
+		blocks [][]stmt
+		els    []stmt // nil without else
+	}
+	switchX struct {
+		t       token
+		subject expr // nil when each case is a condition
+		cases   []switchCase
+	}
+	fieldX struct { // x.name, a field of what x gives; name runs on, as b.c, for a field's field
+		t    token
+		x    expr
+		name string
+	}
+)
+
+type argX struct {
+	name string
+	x    expr
+	t    token
+}
+
+type switchCase struct {
+	match expr // nil for the default
+	body  []stmt
+}
+
+func (x *numLit) at() token   { return x.t }
+func (x *strLit) at() token   { return x.t }
+func (x *colorLit) at() token { return x.t }
+func (x *boolLit) at() token  { return x.t }
+func (x *naLit) at() token    { return x.t }
+func (x *nameRef) at() token  { return x.t }
+func (x *callX) at() token    { return x.t }
+func (x *indexX) at() token   { return x.t }
+func (x *unaryX) at() token   { return x.t }
+func (x *binaryX) at() token  { return x.t }
+func (x *ternaryX) at() token { return x.t }
+func (x *tupleX) at() token   { return x.t }
+func (x *ifX) at() token      { return x.t }
+func (x *switchX) at() token  { return x.t }
+func (x *fieldX) at() token   { return x.t }
+
+type stmt interface{}
+
+type (
+	declS struct {
+		t    token
+		mode string // "", "var" or "varip"
+		typ  string
+		name string
+		x    expr
+	}
+	tupleDeclS struct {
+		t     token
+		names []token
+		x     expr
+	}
+	assignS struct {
+		t    token
+		name string
+		op   string // := += -= *= /= %=
+		x    expr
+	}
+	exprS struct{ x expr }
+	forS  struct {
+		t            token
+		v            string
+		from, to, by expr
+		body         []stmt
+	}
+	forInS struct { // for x in a, for [i, x] in a
+		t      token
+		idx, v string
+		arr    expr
+		body   []stmt
+	}
+	whileS struct {
+		t    token
+		cond expr
+		body []stmt
+	}
+	breakS    struct{ t token }
+	continueS struct{ t token }
+	funcS     struct {
+		t      token
+		name   string
+		method bool // called on its first parameter, as x.name(…)
+		params []paramX
+		body   []stmt
+	}
+	typeS struct { // type name and its fields
+		t      token
+		name   string
+		fields []typeField
+	}
+	enumS struct { // enum name and its fields, each perhaps = "its title"
+		t      token
+		name   string
+		fields []token
+		titles []expr // nil for none
+	}
+)
+
+type paramX struct {
+	t   token
+	typ string // as written, "" when not
+	def expr
+}
+
+// typeField is a field of a type: its name, its type and its default.
+type typeField struct {
+	t   token
+	typ string
+	def expr // nil for na
+}
+
+// keywords are the words that are not names.
+var keywords = map[string]bool{"and": true, "or": true, "not": true, "if": true, "else": true, "for": true, "to": true,
+	"by": true, "in": true, "while": true, "switch": true, "var": true, "varip": true}
+
+// isTypeWord reports whether the parser is at a word of a type before a
+// name, as series, float or a type of the script's own: a name followed
+// by a name.
+func (p *parser) isTypeWord() bool {
+	t, n := p.peek(), p.peekAt(1)
+	return p.ti+1 < len(p.toks) && t.kind == tkIdent && n.kind == tkIdent && !keywords[t.text] && !keywords[n.text]
+}
+
+type parser struct {
+	lines []line
+	li    int
+	toks  []token
+	ti    int
+	end   token // the end of the line being parsed, for errors
+	more  bool  // the line goes on, past a comma, with another statement: a = 0, b = 0
+}
+
+// maxLineTokens bounds how deep one line's expression nests: the parser and
+// the compiler recurse into it, and a stack overflow ends the whole app.
+const maxLineTokens = 20_000
+
+func parse(src string) ([]stmt, error) {
+	ls, err := lines(src)
+	if err != nil {
+		return nil, err
+	}
+	for _, l := range ls {
+		if len(l.toks) > maxLineTokens {
+			return nil, errAt(l.toks[0], "This line is too long: %d words at most", maxLineTokens)
+		}
+	}
+	p := &parser{lines: ls}
+	if len(ls) > 0 && ls[0].level != 0 {
+		return nil, errAt(ls[0].toks[0], "The first line cannot be indented")
+	}
+	body, err := p.block(0)
+	if err != nil {
+		return nil, err
+	}
+	if p.li < len(p.lines) {
+		return nil, errAt(p.lines[p.li].toks[0], "Wrong indentation")
+	}
+	return body, nil
+}
+
+// block parses the lines at level, up to one less indented.
+func (p *parser) block(level int) ([]stmt, error) {
+	var out []stmt
+	for p.more || p.li < len(p.lines) {
+		if !p.more {
+			l := p.lines[p.li]
+			if l.level < level {
+				break
+			}
+			if l.level > level {
+				return nil, errAt(l.toks[0], "Wrong indentation: this line goes in further than the one above, which does not open an if, a for, a function or the like")
+			}
+			p.startLine()
+		}
+		p.more = false
+		s, err := p.stmt(level)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+// indented parses the block below the line just parsed, which must have one.
+func (p *parser) indented(level int, after token) ([]stmt, error) {
+	if p.li >= len(p.lines) || p.lines[p.li].level <= level {
+		return nil, errAt(after, "Missing the indented block below")
+	}
+	return p.block(level + 1)
+}
+
+func (p *parser) startLine() {
+	l := p.lines[p.li]
+	p.li++
+	p.toks, p.ti = l.toks, 0
+	last := l.toks[len(l.toks)-1]
+	p.end = token{start: last.end, end: last.end + 1}
+}
+
+func (p *parser) peek() token {
+	if p.ti < len(p.toks) {
+		return p.toks[p.ti]
+	}
+	return token{kind: tkOp, text: "", start: p.end.start, end: p.end.end}
+}
+
+func (p *parser) peekAt(k int) token {
+	if p.ti+k < len(p.toks) {
+		return p.toks[p.ti+k]
+	}
+	return token{kind: tkOp, start: p.end.start, end: p.end.end}
+}
+
+func (p *parser) atEnd() bool { return p.ti >= len(p.toks) }
+
+func (p *parser) next() token {
+	t := p.peek()
+	if p.ti < len(p.toks) {
+		p.ti++
+	}
+	return t
+}
+
+func (p *parser) isOp(s string) bool {
+	t := p.peek()
+	return t.kind == tkOp && t.text == s && p.ti < len(p.toks)
+}
+
+func (p *parser) isWord(s string) bool {
+	t := p.peek()
+	return t.kind == tkIdent && t.text == s && p.ti < len(p.toks)
+}
+
+func (p *parser) expect(s string) (token, error) {
+	if !p.isOp(s) {
+		t := p.peek()
+		if p.atEnd() {
+			return t, errAt(t, "Missing %s here", s)
+		}
+		return t, errAt(t, "Expected %s here, not %s", s, t.text)
+	}
+	return p.next(), nil
+}
+
+func (p *parser) lineDone() error {
+	if !p.atEnd() {
+		t := p.peek()
+		return errAt(t, "This line has an extra %s", describe(t))
+	}
+	return nil
+}
+
+func describe(t token) string {
+	switch t.kind {
+	case tkStr:
+		return strconv.Quote(t.text)
+	case tkNum, tkColor:
+		return t.text
+	}
+	return "「" + t.text + "」"
+}
+
+var unsupportedWords = map[string]string{
+	"import": "Tiko does not support importing libraries",
+	"export": "Tiko does not support export (libraries)",
+}
+
+// stmt parses a statement, from the parser's place in its line.
+func (p *parser) stmt(level int) (stmt, error) {
+	t := p.peek()
+	if t.kind == tkIdent {
+		if msg, ok := unsupportedWords[t.text]; ok {
+			return nil, errAt(t, "%s", msg)
+		}
+		switch t.text {
+		case "if", "switch":
+			x, err := p.blockExpr(level)
+			if err != nil {
+				return nil, err
+			}
+			return &exprS{x}, nil
+		case "for":
+			return p.forStmt(level)
+		case "while":
+			p.next()
+			cond, err := p.expr()
+			if err != nil {
+				return nil, err
+			}
+			if err := p.lineDone(); err != nil {
+				return nil, err
+			}
+			body, err := p.indented(level, t)
+			if err != nil {
+				return nil, err
+			}
+			return &whileS{t: t, cond: cond, body: body}, nil
+		case "break", "continue":
+			p.next()
+			if err := p.lineDone(); err != nil {
+				return nil, err
+			}
+			if t.text == "break" {
+				return &breakS{t}, nil
+			}
+			return &continueS{t}, nil
+		case "type":
+			if p.peekAt(1).kind == tkIdent && len(p.toks) == 2 {
+				return p.typeDef(level)
+			}
+		case "enum":
+			if p.peekAt(1).kind == tkIdent && len(p.toks) == 2 {
+				return p.enumDef(level)
+			}
+		case "method":
+			if p.peekAt(1).kind == tkIdent {
+				p.next()
+				if !p.isFuncDef() {
+					return nil, errAt(t, "Write a method as method name(type param, …) =>")
+				}
+				return p.funcDef(level, true)
+			}
+		}
+		if p.peekAt(1).kind == tkOp && p.peekAt(1).text == "(" && p.isFuncDef() {
+			return p.funcDef(level, false)
+		}
+	}
+	if p.isOp("[") && p.isTupleDecl() {
+		return p.tupleDecl(level)
+	}
+	// A declaration: [var|varip] [type words] name = …
+	save := p.ti
+	mode, typ := "", ""
+	if p.isWord("var") || p.isWord("varip") {
+		mode = p.next().text
+	}
+	for p.isTypeWord() {
+		typ = p.next().text
+	}
+	if ct, err := p.containerType(); err != nil {
+		return nil, err
+	} else if ct != "" {
+		typ = ct
+	}
+	if p.peek().kind == tkIdent && p.peekAt(1).kind == tkOp && p.peekAt(1).text == "=" {
+		name := p.next()
+		p.next()
+		x, err := p.stmtValue(level)
+		if err != nil {
+			return nil, err
+		}
+		return &declS{t: name, mode: mode, typ: typ, name: name.text, x: x}, nil
+	}
+	if mode != "" || typ != "" {
+		return nil, errAt(p.peek(), "Declare a variable as name = value")
+	}
+	p.ti = save
+	if p.atReassign() {
+		name := p.next()
+		op := p.next()
+		x, err := p.stmtValue(level)
+		if err != nil {
+			return nil, err
+		}
+		return &assignS{t: name, name: name.text, op: op.text, x: x}, nil
+	}
+	x, err := p.expr()
+	if err != nil {
+		return nil, err
+	}
+	if p.isOp("=") {
+		return nil, errAt(p.peek(), "Only a variable's name goes left of =")
+	}
+	if err := p.stmtDone(); err != nil {
+		return nil, err
+	}
+	return &exprS{x}, nil
+}
+
+// stmtValue is what follows a declaration's = or an assignment's :=: as
+// valueExpr's, but a comma may end it, another statement following.
+func (p *parser) stmtValue(level int) (expr, error) {
+	if p.isWord("if") || p.isWord("switch") {
+		return p.blockExpr(level)
+	}
+	x, err := p.expr()
+	if err != nil {
+		return nil, err
+	}
+	return x, p.stmtDone()
+}
+
+// stmtDone ends a statement: at the end of its line, or at a comma that
+// another statement follows.
+func (p *parser) stmtDone() error {
+	if p.isOp(",") && p.ti+1 < len(p.toks) {
+		p.next()
+		p.more = true
+		return nil
+	}
+	return p.lineDone()
+}
+
+// atReassign reports whether the parser is at a name and := or one of
+// += -= *= /= %=.
+func (p *parser) atReassign() bool {
+	op := p.peekAt(1)
+	return p.peek().kind == tkIdent && op.kind == tkOp && (op.text == ":=" || len(op.text) == 2 && op.text[1] == '=' && strings.Contains("+-*/%", op.text[:1]))
+}
+
+// valueExpr is what follows = or :=: an expression, or an if or a switch
+// whose blocks follow.
+func (p *parser) valueExpr(level int) (expr, error) {
+	if p.isWord("if") || p.isWord("switch") {
+		return p.blockExpr(level)
+	}
+	x, err := p.expr()
+	if err != nil {
+		return nil, err
+	}
+	return x, p.lineDone()
+}
+
+// blockExpr parses an if or a switch at the parser's place in its line,
+// which it must end, and the blocks below it.
+func (p *parser) blockExpr(level int) (expr, error) {
+	t := p.next()
+	if t.text == "switch" {
+		sw := &switchX{t: t}
+		if !p.atEnd() {
+			x, err := p.expr()
+			if err != nil {
+				return nil, err
+			}
+			sw.subject = x
+		}
+		if err := p.lineDone(); err != nil {
+			return nil, err
+		}
+		if p.li >= len(p.lines) || p.lines[p.li].level <= level {
+			return nil, errAt(t, "The switch has no branches below it")
+		}
+		for p.li < len(p.lines) && p.lines[p.li].level == level+1 {
+			p.startLine()
+			var c switchCase
+			if !p.isOp("=>") {
+				x, err := p.expr()
+				if err != nil {
+					return nil, err
+				}
+				c.match = x
+			}
+			arrow, err := p.expect("=>")
+			if err != nil {
+				return nil, err
+			}
+			if p.atEnd() {
+				body, err := p.indented(level+1, arrow)
+				if err != nil {
+					return nil, err
+				}
+				c.body = body
+			} else {
+				for {
+					if p.atReassign() {
+						// "a" => x := 1, as TradingView takes it: the arm's
+						// reassignment (optionally comma-chained).
+						name, op := p.next(), p.next()
+						x, err := p.expr()
+						if err != nil {
+							return nil, err
+						}
+						c.body = append(c.body, &assignS{t: name, name: name.text, op: op.text, x: x})
+					} else if p.isWord("if") || p.isWord("switch") {
+						x, err := p.blockExpr(level + 1)
+						if err != nil {
+							return nil, err
+						}
+						c.body = append(c.body, &exprS{x})
+						break
+					} else {
+						x, err := p.expr()
+						if err != nil {
+							return nil, err
+						}
+						c.body = append(c.body, &exprS{x})
+					}
+					if !p.isOp(",") {
+						if err := p.lineDone(); err != nil {
+							return nil, err
+						}
+						break
+					}
+					p.next()
+				}
+			}
+			sw.cases = append(sw.cases, c)
+		}
+		return sw, nil
+	}
+	ix := &ifX{t: t}
+	for {
+		cond, err := p.expr()
+		if err != nil {
+			return nil, err
+		}
+		if err := p.lineDone(); err != nil {
+			return nil, err
+		}
+		body, err := p.indented(level, t)
+		if err != nil {
+			return nil, err
+		}
+		ix.conds, ix.blocks = append(ix.conds, cond), append(ix.blocks, body)
+		if p.li >= len(p.lines) || p.lines[p.li].level != level || p.lines[p.li].toks[0].text != "else" || p.lines[p.li].toks[0].kind != tkIdent {
+			return ix, nil
+		}
+		p.startLine()
+		et := p.next()
+		if p.isWord("if") {
+			t = p.next()
+			continue
+		}
+		if err := p.lineDone(); err != nil {
+			return nil, err
+		}
+		els, err := p.indented(level, et)
+		if err != nil {
+			return nil, err
+		}
+		if els == nil {
+			els = []stmt{}
+		}
+		ix.els = els
+		return ix, nil
+	}
+}
+
+func (p *parser) forStmt(level int) (stmt, error) {
+	t := p.next()
+	idx := ""
+	if p.isOp("[") { // for [i, x] in a
+		p.next()
+		it := p.next()
+		if it.kind != tkIdent {
+			return nil, errAt(it, "for must be followed by the loop variable's name")
+		}
+		idx = it.text
+		if _, err := p.expect(","); err != nil {
+			return nil, err
+		}
+	}
+	v := p.next()
+	if v.kind != tkIdent {
+		return nil, errAt(v, "for must be followed by the loop variable's name")
+	}
+	if idx != "" {
+		if _, err := p.expect("]"); err != nil {
+			return nil, err
+		}
+	}
+	if idx != "" || p.isWord("in") {
+		if !p.isWord("in") {
+			return nil, errAt(p.peek(), "Missing %s here", "in")
+		}
+		p.next()
+		arr, err := p.expr()
+		if err != nil {
+			return nil, err
+		}
+		if err := p.lineDone(); err != nil {
+			return nil, err
+		}
+		body, err := p.indented(level, t)
+		if err != nil {
+			return nil, err
+		}
+		return &forInS{t: t, idx: idx, v: v.text, arr: arr, body: body}, nil
+	}
+	if _, err := p.expect("="); err != nil {
+		return nil, err
+	}
+	from, err := p.expr()
+	if err != nil {
+		return nil, err
+	}
+	if !p.isWord("to") {
+		return nil, errAt(p.peek(), "Write a for loop as for i = 0 to 10")
+	}
+	p.next()
+	to, err := p.expr()
+	if err != nil {
+		return nil, err
+	}
+	var by expr
+	if p.isWord("by") {
+		p.next()
+		if by, err = p.expr(); err != nil {
+			return nil, err
+		}
+	}
+	if err := p.lineDone(); err != nil {
+		return nil, err
+	}
+	body, err := p.indented(level, t)
+	if err != nil {
+		return nil, err
+	}
+	return &forS{t: t, v: v.text, from: from, to: to, by: by, body: body}, nil
+}
+
+// typeDef parses type name and the fields below it, one a line: a type,
+// a name, and = its default.
+func (p *parser) typeDef(level int) (stmt, error) {
+	p.next()
+	name := p.next()
+	ts := &typeS{t: name, name: name.text}
+	if p.li >= len(p.lines) || p.lines[p.li].level <= level {
+		return nil, errAt(name, "List the type's fields below it")
+	}
+	for p.li < len(p.lines) && p.lines[p.li].level > level {
+		if l := p.lines[p.li]; l.level != level+1 {
+			return nil, errAt(l.toks[0], "Wrong indentation")
+		}
+		p.startLine()
+		if p.isWord("varip") {
+			p.next()
+		}
+		f := typeField{}
+		ct, err := p.containerType()
+		if err != nil {
+			return nil, err
+		}
+		if ct != "" {
+			f.typ = ct
+		} else {
+			t := p.next()
+			f.typ = t.text
+			if t.kind != tkIdent {
+				return nil, errAt(t, "Write a field as type name, as float price")
+			}
+		}
+		if f.t = p.next(); f.t.kind != tkIdent {
+			return nil, errAt(f.t, "Write a field as type name, as float price")
+		}
+		if p.isOp("=") {
+			p.next()
+			if f.def, err = p.expr(); err != nil {
+				return nil, err
+			}
+		}
+		if err := p.lineDone(); err != nil {
+			return nil, err
+		}
+		ts.fields = append(ts.fields, f)
+	}
+	return ts, nil
+}
+
+// enumDef parses enum name and the fields below it, one a line: a name,
+// and = its title.
+func (p *parser) enumDef(level int) (stmt, error) {
+	p.next()
+	name := p.next()
+	es := &enumS{t: name, name: name.text}
+	if p.li >= len(p.lines) || p.lines[p.li].level <= level {
+		return nil, errAt(name, "List the enum's fields below it")
+	}
+	for p.li < len(p.lines) && p.lines[p.li].level > level {
+		if l := p.lines[p.li]; l.level != level+1 {
+			return nil, errAt(l.toks[0], "Wrong indentation")
+		}
+		p.startLine()
+		f := p.next()
+		if f.kind != tkIdent {
+			return nil, errAt(f, "Write an enum field as name or name = \"title\"")
+		}
+		var title expr
+		if p.isOp("=") {
+			p.next()
+			var err error
+			if title, err = p.expr(); err != nil {
+				return nil, err
+			}
+		}
+		if err := p.lineDone(); err != nil {
+			return nil, err
+		}
+		es.fields, es.titles = append(es.fields, f), append(es.titles, title)
+	}
+	return es, nil
+}
+
+// isFuncDef reports whether the line, at a name and (, defines a function:
+// the brackets close and => follows.
+func (p *parser) isFuncDef() bool {
+	depth := 0
+	for k := p.ti + 1; k < len(p.toks); k++ {
+		t := p.toks[k]
+		if t.kind != tkOp {
+			continue
+		}
+		switch t.text {
+		case "(", "[":
+			depth++
+		case ")", "]":
+			depth--
+			if depth == 0 {
+				return k+1 < len(p.toks) && p.toks[k+1].kind == tkOp && p.toks[k+1].text == "=>"
+			}
+		}
+	}
+	return false
+}
+
+func (p *parser) funcDef(level int, method bool) (stmt, error) {
+	name := p.next()
+	p.next() // (
+	f := &funcS{t: name, name: name.text, method: method}
+	for !p.isOp(")") {
+		typ := ""
+		for p.isTypeWord() {
+			typ = p.next().text
+		}
+		if ct, err := p.containerType(); err != nil {
+			return nil, err
+		} else if ct != "" {
+			typ = ct
+		}
+		pt := p.next()
+		if pt.kind != tkIdent {
+			return nil, errAt(pt, "A function's parameters must be names")
+		}
+		par := paramX{t: pt, typ: typ}
+		if p.isOp("=") {
+			p.next()
+			d, err := p.expr()
+			if err != nil {
+				return nil, err
+			}
+			par.def = d
+		}
+		f.params = append(f.params, par)
+		if p.isOp(",") {
+			p.next()
+		} else if !p.isOp(")") {
+			return nil, errAt(p.peek(), "Separate arguments with commas")
+		}
+	}
+	p.next() // )
+	if method && (len(f.params) == 0 || f.params[0].typ == "") {
+		return nil, errAt(name, "A method's first parameter needs its type, as method %s(pivot this)", name.text)
+	}
+	arrow := p.next()
+	if p.atEnd() {
+		body, err := p.indented(level, arrow)
+		if err != nil {
+			return nil, err
+		}
+		f.body = body
+		return f, nil
+	}
+	x, err := p.valueExpr(level)
+	if err != nil {
+		return nil, err
+	}
+	f.body = []stmt{&exprS{x}}
+	return f, nil
+}
+
+// containerType reads a container's type before a name, array<int>, int[],
+// matrix<float> or map<string, float>, as array<int>; "" for none.
+func (p *parser) containerType() (string, error) {
+	t := p.peek()
+	if t.kind != tkIdent {
+		return "", nil
+	}
+	if containers[t.text] && p.peekAt(1).kind == tkOp && p.peekAt(1).text == "<" {
+		p.next()
+		args, err := p.typeArgs()
+		if err != nil {
+			return "", err
+		}
+		return t.text + args, nil
+	}
+	if p.peekAt(1).kind == tkOp && p.peekAt(1).text == "[" && p.peekAt(2).kind == tkOp && p.peekAt(2).text == "]" && p.peekAt(3).kind == tkIdent {
+		p.next()
+		p.next()
+		p.next()
+		return "array<" + t.text + ">", nil
+	}
+	return "", nil
+}
+
+// containers are the types written with the types they hold: array<float>,
+// matrix<int>, map<string, float>.
+var containers = map[string]bool{"array": true, "matrix": true, "map": true}
+
+// typeArgs parses <float> or <string, float>, as written without spaces.
+func (p *parser) typeArgs() (string, error) {
+	p.next() // <
+	var args []string
+	for {
+		t := p.next()
+		if t.kind != tkIdent {
+			return "", errAt(t, "Types go in < >")
+		}
+		args = append(args, t.text)
+		if !p.isOp(",") {
+			break
+		}
+		p.next()
+	}
+	if _, err := p.expect(">"); err != nil {
+		return "", err
+	}
+	return "<" + strings.Join(args, ",") + ">", nil
+}
+
+// isTupleDecl reports whether the line is [a, b] = …
+func (p *parser) isTupleDecl() bool {
+	for k := p.ti; k < len(p.toks); k++ {
+		if t := p.toks[k]; t.kind == tkOp && t.text == "]" {
+			return k+1 < len(p.toks) && p.toks[k+1].kind == tkOp && (p.toks[k+1].text == "=" || p.toks[k+1].text == ":=")
+		}
+	}
+	return false
+}
+
+func (p *parser) tupleDecl(level int) (stmt, error) {
+	t := p.next()
+	d := &tupleDeclS{t: t}
+	for !p.isOp("]") {
+		n := p.next()
+		if n.kind != tkIdent {
+			return nil, errAt(n, "Variable names go in [ ]")
+		}
+		d.names = append(d.names, n)
+		if p.isOp(",") {
+			p.next()
+		}
+	}
+	p.next()
+	if p.isOp(":=") {
+		return nil, errAt(p.peek(), "Tiko does not support assigning [a, b] with :=: use =")
+	}
+	p.next()
+	x, err := p.valueExpr(level)
+	if err != nil {
+		return nil, err
+	}
+	d.x = x
+	return d, nil
+}
+
+// The expressions, by Pine's precedence: ?: below or, and, == !=, < > <= >=,
+// + -, * / %, then the unary operators and not, then [] and calls.
+
+func (p *parser) expr() (expr, error) {
+	if p.isWord("if") || p.isWord("switch") {
+		return nil, errAt(p.peek(), "An if or a switch used as a value goes after =, on a line of its own")
+	}
+	c, err := p.binary(0)
+	if err != nil {
+		return nil, err
+	}
+	if !p.isOp("?") {
+		return c, nil
+	}
+	t := p.next()
+	a, err := p.expr()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(":"); err != nil {
+		return nil, err
+	}
+	b, err := p.expr()
+	if err != nil {
+		return nil, err
+	}
+	return &ternaryX{t: t, c: c, a: a, b: b}, nil
+}
+
+var levels = [][]string{{"or"}, {"and"}, {"==", "!="}, {"<", ">", "<=", ">="}, {"+", "-"}, {"*", "/", "%"}}
+
+func (p *parser) binary(lv int) (expr, error) {
+	if lv == len(levels) {
+		return p.unary()
+	}
+	l, err := p.binary(lv + 1)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		t := p.peek()
+		if p.atEnd() || (t.kind != tkOp && t.kind != tkIdent) {
+			return l, nil
+		}
+		found := false
+		for _, op := range levels[lv] {
+			if t.text == op {
+				found = true
+			}
+		}
+		if !found {
+			return l, nil
+		}
+		p.next()
+		r, err := p.binary(lv + 1)
+		if err != nil {
+			return nil, err
+		}
+		l = &binaryX{t: t, op: t.text, l: l, r: r}
+	}
+}
+
+func (p *parser) unary() (expr, error) {
+	if p.isOp("-") || p.isOp("+") || p.isWord("not") || p.isOp("!") {
+		t := p.next()
+		x, err := p.unary()
+		if err != nil {
+			return nil, err
+		}
+		op := t.text
+		if op == "!" {
+			op = "not"
+		}
+		return &unaryX{t: t, op: op, x: x}, nil
+	}
+	x, err := p.primary()
+	if err != nil {
+		return nil, err
+	}
+	for {
+		switch {
+		case p.isOp("["):
+			t := p.next()
+			off, err := p.expr()
+			if err != nil {
+				return nil, err
+			}
+			if _, err := p.expect("]"); err != nil {
+				return nil, err
+			}
+			x = &indexX{t: t, x: x, off: off}
+		case p.isOp(".") && p.peekAt(1).kind == tkIdent && p.peekAt(2).kind == tkOp && p.peekAt(2).text == "(":
+			p.next()
+			t := p.next()
+			p.next()
+			c := &callX{t: t, fn: t.text, recv: x}
+			if err := p.callArgs(c); err != nil {
+				return nil, err
+			}
+			x = c
+		case p.isOp(".") && p.peekAt(1).kind == tkIdent: // pivots.get(0).price
+			p.next()
+			t := p.next()
+			x = &fieldX{t: t, x: x, name: t.text}
+		default:
+			return x, nil
+		}
+	}
+}
+
+// callArgs reads a call's arguments, after its (, and its ).
+func (p *parser) callArgs(c *callX) error {
+	for !p.isOp(")") {
+		if p.atEnd() {
+			return errAt(p.peek(), "Missing )")
+		}
+		var a argX
+		if p.peek().kind == tkIdent && p.peekAt(1).kind == tkOp && p.peekAt(1).text == "=" {
+			nt := p.next()
+			a.name, a.t = nt.text, nt
+			p.next()
+		}
+		x, err := p.expr()
+		if err != nil {
+			return err
+		}
+		if a.t.end == 0 {
+			a.t = x.at()
+		}
+		a.x = x
+		c.args = append(c.args, a)
+		if p.isOp(",") {
+			p.next()
+		} else if p.atEnd() {
+			return errAt(p.peek(), "Missing )")
+		} else if !p.isOp(")") {
+			return errAt(p.peek(), "Separate arguments with commas")
+		}
+	}
+	p.next()
+	return nil
+}
+
+func (p *parser) primary() (expr, error) {
+	t := p.next()
+	switch t.kind {
+	case tkNum:
+		return &numLit{t}, nil
+	case tkStr:
+		return &strLit{t}, nil
+	case tkColor:
+		return &colorLit{t}, nil
+	case tkIdent:
+		switch t.text {
+		case "true", "false":
+			return &boolLit{t, t.text == "true"}, nil
+		case "na":
+			if !p.isOp("(") {
+				return &naLit{t}, nil
+			}
+		}
+		if keywords[t.text] {
+			return nil, errAt(t, "%s does not belong here", t.text)
+		}
+		if (t.text == "matrix.new" || t.text == "map.new") && p.isOp("<") { // map.new<string,float>(…)
+			args, err := p.typeArgs()
+			if err != nil {
+				return nil, err
+			}
+			t.text += args
+		}
+		if t.text == "array.new" && p.isOp("<") { // array.new<int>(…) is array.new_int(…)
+			p.next()
+			t.text = "array.new_" + p.next().text
+			if _, err := p.expect(">"); err != nil {
+				return nil, err
+			}
+		}
+		if !p.isOp("(") {
+			return &nameRef{t}, nil
+		}
+		p.next()
+		c := &callX{t: t, fn: t.text}
+		return c, p.callArgs(c)
+	case tkOp:
+		switch t.text {
+		case "(":
+			x, err := p.expr()
+			if err != nil {
+				return nil, err
+			}
+			_, err = p.expect(")")
+			return x, err
+		case "[":
+			tu := &tupleX{t: t}
+			for !p.isOp("]") {
+				if p.atEnd() {
+					return nil, errAt(p.peek(), "Missing ]")
+				}
+				x, err := p.expr()
+				if err != nil {
+					return nil, err
+				}
+				tu.xs = append(tu.xs, x)
+				if p.isOp(",") {
+					p.next()
+				}
+			}
+			p.next()
+			return tu, nil
+		}
+	}
+	if t.text == "" {
+		return nil, errAt(t, "This line is not finished")
+	}
+	return nil, errAt(t, "%s does not belong here", describe(t))
+}
