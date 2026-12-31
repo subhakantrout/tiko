@@ -11,7 +11,7 @@
     <img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT License" />
   </p>
   <p>
-    <a href="https://github.com/subhakantrout/tiko/releases/latest"><strong>Download Latest Windows Release (v1.0.0)</strong></a>
+    <a href="https://github.com/subhakantrout/tiko/releases/latest"><strong>Download Latest Windows Release (v1.1.0)</strong></a>
   </p>
 </div>
 
@@ -69,7 +69,7 @@ Tiko is focused on five core market groups with live keyless data out of the box
 ## Quick Start (Windows)
 
 ### Download & Run
-1. Download **`Tiko-v1.0.0-windows-amd64.zip`** from the [latest release](https://github.com/subhakantrout/tiko/releases/latest) and extract it to a folder.
+1. Download **`Tiko-v1.1.0-windows-amd64.zip`** from the [latest release](https://github.com/subhakantrout/tiko/releases/latest) and extract it to a folder.
 2. *(Optional for MT5 symbols)* Open and sign in to **any MetaTrader 5 terminal** on your PC. Crypto, perpetuals, commodities, forex, and Indian market feeds work immediately without MT5 or API keys.
 3. Double-click **`Tiko.exe`** (keep `Tiko.exe` alongside `tools/` and `licenses/`).
 4. Press **`Ctrl+K`** — **`MT5`** sits at the top of the Exchange dropdown — or click the live **`MT5`** pill on the bottom bar.
@@ -92,7 +92,7 @@ go install github.com/tc-hib/go-winres@latest
 cd work
 go-winres simply --arch amd64 --icon assets/icon.png --manifest gui `
   --product-name Tiko --file-description "Tiko Trading Charts" `
-  --product-version 1.0.0 --file-version 1.0.0 --original-filename Tiko.exe
+  --product-version 1.1.0 --file-version 1.1.0 --original-filename Tiko.exe
 
 # 3. Build Tiko.exe
 go build -ldflags="-H=windowsgui" -o ..\Tiko.exe .

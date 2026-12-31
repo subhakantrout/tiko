@@ -188,7 +188,7 @@ func appVersion() string {
 	if v := mygo.App.Version(); v != "" {
 		return v
 	}
-	return "1.0.0"
+	return "1.1.0"
 }
 
 // openAbout shows the settings' 关于 page, where updating is.
