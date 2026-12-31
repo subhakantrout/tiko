@@ -157,8 +157,9 @@ func (a *application) calendarDialog(t *ui.Theme, k palette) {
 	size := ui.Current().Size()
 	closeCal := func() { a.cal.Open = false; a.publishUI() }
 	dialogBase(&a.cal.Open, func(backdrop, panel ui.Element) {
-		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
-		panel.Style(mygostyle.Width(720), mygostyle.Height(func() float32 { return min(680, size.Get().Height-48) })).Style(mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{Y: 12, Blur: 40, Color: mygostyle.RGBA(0, 0, 0, 0.35)})).Label(lang.T("Economic calendar"))
+		dialogBackdrop(backdrop)
+		panel.Style(mygostyle.Width(720), mygostyle.Height(func() float32 { return min(680, size.Get().Height-48) }))
+		dialogCard(panel, 12).Label(lang.T("Economic calendar"))
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
 			dialogHeader(t, k, "Economic calendar", "Close economic calendar", closeCal)
 			ui.DynamicOn(modelValue(a, func() int { return a.cal.rev }).Get, func(int) { a.calendarBody(t, k) })

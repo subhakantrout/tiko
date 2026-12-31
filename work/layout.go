@@ -567,21 +567,28 @@ func (a *application) maximize(i int) {
 	a.setActive(i)
 }
 
-// layoutButton, in the top bar, shows the layout and opens the menu of
-// them, with what the charts sync.
+// layoutButton, in the top bar, shows the layout (and active saved layout
+// name, if any) and opens the menu of layouts, sync toggles, and saved layouts.
 func (a *application) layoutButton(t *ui.Theme, k palette) {
-	layout := modelValue(a, a.layoutID)
+	type layoutBtnState struct {
+		id, ws string
+	}
+	state := modelValue(a, func() layoutBtnState { return layoutBtnState{a.layoutID(), a.set.Workspace} })
 	open := a.popup(&a.layoutMenu)
-	b := ui.ButtonBase().Key("layouts").Style(mygostyle.Height(28), mygostyle.Padding(0, 8), mygostyle.Margin(mygostyle.Pad(0, 6, 0, 0).Logical()), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("Layout")).Tooltip(lang.T("Layout: several charts in one window"))
+	b := ui.ButtonBase().Key("layouts").Style(mygostyle.Height(28), mygostyle.Padding(0, 8), mygostyle.Margin(mygostyle.Pad(0, 6, 0, 0).Logical()), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(5), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("Layout")).Tooltip(lang.T("Layout: several charts in one window"))
 	b.Style(mygostyle.Hover(mygostyle.Background(k.hover)), mygostyle.When(open, mygostyle.Background(k.chosen)))
 	b.Children(func() {
-		ui.DynamicOn(layout.Get, func(id string) {
-			root, n := layoutOf(id)
+		ui.DynamicOn(state.Get, func(st layoutBtnState) {
+			root, n := layoutOf(st.id)
 			ui.Row().Style(mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
 				layoutIcon(root, t.Text)
 				if n > 1 {
 					ui.Text(strconv.Itoa(n)).Style(mygostyle.FontSize(12), mygostyle.FontWeight(500), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
 				}
+				if st.ws != "" && a.bar.fold < foldWords {
+					ui.Text(st.ws).Style(mygostyle.FontSize(12), mygostyle.FontWeight(500), mygostyle.TextColor(t.Text), mygostyle.MaxWidth(110), mygostyle.SingleLine(true))
+				}
+				ui.Icon(chevronIcon).Style(mygostyle.Width(9), mygostyle.Height(9), mygostyle.TextColor(t.TextMuted), mygostyle.Rotate(90))
 			})
 		})
 	})
@@ -596,7 +603,8 @@ func (a *application) layoutButton(t *ui.Theme, k palette) {
 // charts they show, and what the charts sync.
 func (a *application) layoutChoices(t *ui.Theme, k palette, m *menuKeys) {
 	id := a.layoutID()
-	ui.Column().Style(mygostyle.Padding(6, 4), mygostyle.Gap(2)).Children(func() {
+	ui.Column().Style(mygostyle.Padding(8, 6), mygostyle.Gap(2)).Children(func() {
+		ui.Text(strings.ToUpper(lang.T("Layout"))).Style(mygostyle.FontSize(10.5), mygostyle.FontWeight(600), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(0, 6, 4, 6))
 		for n, kinds := range layoutKinds {
 			ui.Row().Style(mygostyle.Gap(2), mygostyle.Align(mygostyle.Center)).Children(func() {
 				ui.Text(strconv.Itoa(n+1)).Style(mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.Width(18), mygostyle.TextAlign(mygostyle.Center))
@@ -626,7 +634,7 @@ func (a *application) layoutChoices(t *ui.Theme, k palette, m *menuKeys) {
 			})
 		}
 		ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.Margin(6, 0), mygostyle.Background(k.line))
-		ui.Text(lang.T("Sync (the other charts follow this one)")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(0, 6, 4, 6))
+		ui.Text(strings.ToUpper(lang.T("Sync in layout"))).Style(mygostyle.FontSize(10.5), mygostyle.FontWeight(600), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(0, 6, 4, 6))
 		ui.Box().Style(mygostyle.Columns(mygostyle.Repeat(2, mygostyle.Fr(1))), mygostyle.Gap(6), mygostyle.Padding(0, 6, 4, 6)).Children(func() {
 			sync := &a.set.Sync
 			for _, o := range []struct {

@@ -858,15 +858,16 @@ func (a *application) alertsDialog(t *ui.Theme, k palette) {
 	size := c.Size()
 	f := &a.af
 	dialogBase(&a.alertsOpen, func(backdrop, panel ui.Element) {
-		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
+		dialogBackdrop(backdrop)
 
 		width := float32(660)
 		if !lang.Chinese() { // the names and choices are longer
 			width = 740
 		}
-		panel.Style(mygostyle.Width(width), mygostyle.Height(func() float32 { return min(720, size.Get().Height-48) })).Style(mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{Y: 12, Blur: 40, Color: mygostyle.RGBA(0, 0, 0, 0.35)})).Label(lang.T("Price alerts"))
+		panel.Style(mygostyle.Width(width), mygostyle.Height(func() float32 { return min(720, size.Get().Height-48) }))
+		dialogCard(panel, 12).Label(lang.T("Price alerts"))
 		if a.phone {
-			a.dialogSize(panel, size, width, 720, 10)
+			a.dialogSize(panel, size, width, 720, 12)
 		}
 		parts := func() {
 			type formMode struct {

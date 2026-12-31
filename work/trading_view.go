@@ -114,6 +114,22 @@ func (a *application) tradingModal(key string, dismiss func(), stillOpen func() 
 		panel.Key(key)
 		offset := ui.NewSignal(ui.Point{})
 		panel.Style(ui.LivePose(func() mygostyle.Transform { p := offset.Get(); return mygostyle.Transform{X: p.X, Y: p.Y} }))
+		ui.Watch(size.Get, func(sz, _ ui.Size) {
+			cur := offset.Peek()
+			if cur.X == 0 && cur.Y == 0 {
+				return
+			}
+			r := panel.LayoutBounds()
+			if r.W <= 0 || r.H <= 0 {
+				return
+			}
+			baseX, baseY := (sz.Width-r.W)/2, (sz.Height-r.H)/2
+			nx := clampTo(cur.X, -baseX, sz.Width-baseX-r.W)
+			ny := clampTo(cur.Y, -baseY, sz.Height-baseY-r.H)
+			if nx != cur.X || ny != cur.Y {
+				offset.Set(ui.Point{X: nx, Y: ny})
+			}
+		})
 		previous := movingPanel
 		movingPanel = &struct {
 			panel  ui.Element
@@ -974,12 +990,12 @@ func (a *application) tradingDialog(t *ui.Theme, k palette) {
 	a.autoRefreshTradeTab(s.Tab)
 	size := c.Size()
 	a.tradingModal("trade-dialog", a.closeTrading, func() bool { return s.Open }, func(backdrop, panel ui.Element) {
-		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
-
-		panel.Style(mygostyle.Width(func() float32 { return min(900, size.Get().Width-32) })).Style(mygostyle.Height(func() float32 { return min(720, size.Get().Height-48) })).Style(mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).Label(lang.T("Exchange API"))
+		dialogBackdrop(backdrop)
+		panel.Style(mygostyle.Width(func() float32 { return min(900, size.Get().Width-32) }), mygostyle.Height(func() float32 { return min(720, size.Get().Height-48) }))
+		dialogCard(panel, 12).Label(lang.T("Exchange API"))
 		side := float32(24)
 		if a.phone {
-			a.dialogSize(panel, size, 900, 720, 10)
+			a.dialogSize(panel, size, 900, 720, 12)
 			side = 14
 		}
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {

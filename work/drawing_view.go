@@ -672,9 +672,6 @@ func (a *application) toolControls(t *ui.Theme, k palette) {
 			a.sel, a.creating = 0, nil
 			a.save()
 		})
-		toolButton(t, k, "tool-tree", "Object tree", layersIcon, a.treeOpen).Tooltip(a.tip(lang.T("Object tree: the chart's indicators, drawings and alerts"), cmdTree)).OnClick(func() {
-			a.openTree()
-		})
 		armed := ui.NewSignal(false)
 		var cancel func()
 		ui.OnCleanup(func() {
@@ -869,7 +866,7 @@ func toolButton(t *ui.Theme, k palette, key, tip string, icon *ui.SVG, on bool) 
 	col := t.Text
 	switch {
 	case on:
-		b.Style(s.Background(k.chosen))
+		b.Style(s.Background(k.chosen), s.BorderWidth(1), s.BorderColor(k.accent.Alpha(0.45)))
 		col = k.accent
 	default:
 		b.Style(s.Hover(s.Background(k.hover)))
@@ -885,7 +882,7 @@ func barButton(t *ui.Theme, k palette, key, label, tip string, icon *ui.SVG, on 
 	col := t.TextMuted
 	switch {
 	case on:
-		b.Style(s.Background(k.chosen))
+		b.Style(s.Background(k.chosen), s.BorderWidth(1), s.BorderColor(k.accent.Alpha(0.45)))
 		col = k.accent
 	default:
 		b.Style(s.Hover(s.Background(k.hover)))

@@ -35,9 +35,9 @@ func (a *application) treeDialog(t *ui.Theme, k palette) {
 	}
 	size := c.Size()
 	dialogBase(&a.treeOpen, func(backdrop, panel ui.Element) {
-		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
-
-		panel.Style(mygostyle.Width(560), mygostyle.Height(func() float32 { return min(640, size.Get().Height-48) })).Style(mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{Y: 12, Blur: 40, Color: mygostyle.RGBA(0, 0, 0, 0.35)})).Label(lang.T("Object tree"))
+		dialogBackdrop(backdrop)
+		panel.Style(mygostyle.Width(560), mygostyle.Height(func() float32 { return min(640, size.Get().Height-48) }))
+		dialogCard(panel, 12).Label(lang.T("Object tree"))
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
 			dialogHeader(t, k, "Object tree", "Close object tree", func() { a.treeOpen = false; a.publishUI() })
 			base, _ := a.names(a.symbol)

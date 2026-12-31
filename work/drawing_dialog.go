@@ -122,11 +122,12 @@ func (a *application) drawingDialog(t *ui.Theme, k palette) {
 	a.drawTab = min(max(a.drawTab, 0), len(tabs)-1)
 	size := c.Size()
 	dialogBase(&a.drawDialog, func(backdrop, panel ui.Element) {
-		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
+		dialogBackdrop(backdrop)
 		const headerH, tabsH, footerH = 56, 40, 64
 		height := func() float32 { return min(600, size.Get().Height-48) }
 
-		panel.Style(mygostyle.Width(540), mygostyle.MaxHeight(height), mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{Y: 12, Blur: 40, Color: mygostyle.RGBA(0, 0, 0, 0.35)})).Label(lang.F("%s settings", lang.T(tool.label)))
+		panel.Style(mygostyle.Width(540), mygostyle.MaxHeight(height))
+		dialogCard(panel, 12).Label(lang.F("%s settings", lang.T(tool.label)))
 		if a.phone {
 			panel.Style(mygostyle.Width(func() float32 { return size.Get().Width - 16 }))
 		}
@@ -189,10 +190,10 @@ func (a *application) drawDialogButtons(k palette, d *drawing, reset func()) {
 			a.previewDrawing()
 		})
 		ui.Box().Style(mygostyle.Grow(1))
-		ui.Button(lang.T("Cancel")).OnClick(func() {
+		modalCancelButton(lang.T("Cancel"), func() {
 			a.closeDrawing(false)
 		})
-		ui.PrimaryButton(lang.T("OK")).OnClick(func() {
+		modalOkButton(lang.T("OK"), func() {
 			a.closeDrawing(true)
 		})
 	})

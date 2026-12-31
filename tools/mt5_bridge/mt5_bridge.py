@@ -251,12 +251,16 @@ def _tick_field(row, name, default=0.0):
     return getattr(row, name, default)
 
 
-def classify_ticks(rows, last_price=0.0, last_buy=True):
+def classify_ticks(rows, last_price=0.0, last_buy=True, last_mid=0.0, last_bid=0.0, last_ask=0.0):
     """Turn MT5 ticks into (list_of_dicts, mode, last_price, last_buy).
 
-    Exchange/futures symbols that carry real trade flags (TICK_FLAG_BUY/SELL)
-    and last price use exact aggressor side and real volume ("exchange").
-    Retail OTC CFD symbols (bid/ask only) use the uptick/downtick rule ("proxy").
+    Tier classification (strictly read-only):
+      1. Exchange prints with TICK_FLAG_BUY/SELL + last + volume -> exact side ("exchange").
+      2. Last-price ticks without buy/sell flags -> Lee-Ready quote rule (last vs ask/bid/mid)
+         with uptick/downtick fallback; marked "exchange" when real volume > 0, else "proxy".
+      3. OTC CFD/FX quote-only ticks (last == 0, bid/ask only) -> midpoint Δmid first, then
+         asymmetric BBO lifting/hitting rule, filtering pure symmetric spread twitches when
+         volume is zero so spread widening never pollutes delta ("proxy").
     """
     out = []
     saw_exchange = False
@@ -279,20 +283,58 @@ def classify_ticks(rows, last_price=0.0, last_buy=True):
         ask = float(_tick_field(r, "ask", 0.0))
         vreal = float(_tick_field(r, "volume_real", 0.0))
         vol = float(_tick_field(r, "volume", 0.0))
+        has_real_vol = (vreal > 0 or vol > 0)
+        has_bbo = (bid > 0 and ask >= bid)
+        mid = (bid + ask) * 0.5 if has_bbo else 0.0
         is_ex_buy = bool(flags & TICK_FLAG_BUY)
         is_ex_sell = bool(flags & TICK_FLAG_SELL)
-        if last > 0 and (is_ex_buy or is_ex_sell) and (vreal > 0 or vol > 0):
+        if last > 0 and (is_ex_buy or is_ex_sell) and has_real_vol:
             price = last
             qty = vreal if vreal > 0 else vol
             buy = is_ex_buy and not is_ex_sell
             tick_mode = "exchange"
             saw_exchange = True
+        elif last > 0 and has_bbo:
+            # Lee-Ready quote rule: compare trade print to prevailing BBO/mid.
+            price = last
+            qty = vreal if vreal > 0 else (vol if vol > 0 else 1.0)
+            if last >= ask:
+                buy = True
+            elif last <= bid:
+                buy = False
+            elif last > mid:
+                buy = True
+            elif last < mid:
+                buy = False
+            elif last_price > 0 and last != last_price:
+                buy = last > last_price
+            else:
+                buy = last_buy
+            tick_mode = "exchange" if has_real_vol else "proxy"
+            if has_real_vol:
+                saw_exchange = True
         else:
+            # OTC CFD/FX quote-only tick: use midpoint / asymmetric BBO shift.
             price = bid if bid > 0 else (last if last > 0 else ask)
             if price <= 0:
                 continue
+            if has_bbo and last_bid > 0 and last_ask > 0 and not has_real_vol:
+                # Filter pure symmetric spread widening/narrowing with unchanged mid.
+                if abs(mid - last_mid) <= 1e-12 and bid != last_bid and ask != last_ask:
+                    if (bid < last_bid and ask > last_ask) or (bid > last_bid and ask < last_ask):
+                        last_bid, last_ask, last_mid = bid, ask, mid
+                        continue
             qty = vreal if vreal > 0 else (vol if vol > 0 else 1.0)
-            if last_price > 0:
+            if has_bbo and last_mid > 0:
+                if mid > last_mid + 1e-12:
+                    last_buy = True
+                elif mid < last_mid - 1e-12:
+                    last_buy = False
+                elif ask > last_ask and bid >= last_bid:
+                    last_buy = True
+                elif bid < last_bid and ask <= last_ask:
+                    last_buy = False
+            elif last_price > 0:
                 if price > last_price:
                     last_buy = True
                 elif price < last_price:
@@ -300,9 +342,12 @@ def classify_ticks(rows, last_price=0.0, last_buy=True):
             buy = last_buy
             tick_mode = "proxy"
         last_price = price
+        last_buy = buy
+        if has_bbo:
+            last_bid, last_ask, last_mid = bid, ask, mid
         tid = utc_ms * 1000 + seq
         rec = {"id": tid, "t": utc_ms, "p": price, "q": qty, "b": buy, "m": tick_mode}
-        if bid > 0 and ask >= bid:
+        if has_bbo:
             rec["bid"] = bid
             rec["ask"] = ask
             rec["sp"] = round(ask - bid, 8)

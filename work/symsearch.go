@@ -459,23 +459,23 @@ func (a *application) symbolSearch(t *ui.Theme, k palette) {
 	compare := a.symSearchCompare
 	size := c.Size()
 	dialogBase(&a.symSearch, func(backdrop, panel ui.Element) {
-		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
+		dialogBackdrop(backdrop)
 		panelLabel, closeLabel := lang.T("Symbol search"), lang.T("Close the search")
 		if compare {
 			panelLabel, closeLabel = lang.T("Compare symbol"), lang.T("Close compare")
 		}
-		ring, shade := mygostyle.RGBA(0, 0, 0, 0.06), mygostyle.RGBA(0, 0, 0, 0.2)
-		if t.Dark {
-			ring, shade = mygostyle.RGBA(255, 255, 255, 0.07), mygostyle.RGBA(0, 0, 0, 0.55)
-		}
-		// Large as TradingView's, and no title: the field says what it is.
-
-		a.dialogSize(panel, size, 860, 760, 18)
-		panel.Style(mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(ring), mygostyle.Shadow(mygostyle.BoxShadow{Y: 16, Blur: 48, Color: shade})).Label(panelLabel)
+		// Large as TradingView's, with a slim drag grip along the top edge.
+		a.dialogSize(panel, size, 860, 760, 14)
+		dialogCard(panel, 14).Label(panelLabel)
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
+			grip := ui.Row().Key("pick-drag-grip").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(16), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center)).Tooltip(lang.T("Drag to move; double-click to center"))
+			dialogDrag(grip)
+			grip.Children(func() {
+				ui.Box().Style(mygostyle.Width(36), mygostyle.Height(3), mygostyle.Radius(2), mygostyle.Background(mygostyle.RGBA(255, 255, 255, 0.16))).PassThrough(true)
+			})
 			filters := modelValue(a, func() searchFilter { return a.filter("") })
 			var field ui.Element
-			ui.Row().Key("pick-field").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(70), mygostyle.NoShrink(true), mygostyle.Padding(mygostyle.Pad(22, 20, 12, 28).Logical()), mygostyle.Gap(14), mygostyle.Align(mygostyle.Center)).Children(func() {
+			ui.Row().Key("pick-field").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(56), mygostyle.NoShrink(true), mygostyle.Padding(mygostyle.Pad(4, 20, 10, 28).Logical()), mygostyle.Gap(14), mygostyle.Align(mygostyle.Center)).Children(func() {
 				ui.Icon(searchIcon).Style(mygostyle.Width(22), mygostyle.Height(22), mygostyle.TextColor(t.TextMuted), mygostyle.NoShrink(true))
 				field = a.searchField(t, k, pickFont)
 				if first {

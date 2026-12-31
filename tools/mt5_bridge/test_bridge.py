@@ -323,6 +323,28 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(mode_ex, "exchange")
             self.assertEqual((parsed_ex[0]["p"], parsed_ex[0]["q"], parsed_ex[0]["b"]), (100.5, 5.5, True))
             self.assertEqual((parsed_ex[1]["p"], parsed_ex[1]["q"], parsed_ex[1]["b"]), (100.0, 2.0, False))
+
+            # Lee-Ready quote rule: last price without buy/sell flags.
+            lr_rows = [
+                types.SimpleNamespace(time=1000, time_msc=1000100, bid=100.0, ask=100.4, last=100.4, volume=3, volume_real=3.0, flags=0),  # at ask -> buy
+                types.SimpleNamespace(time=1000, time_msc=1000200, bid=100.0, ask=100.4, last=100.0, volume=4, volume_real=4.0, flags=0),  # at bid -> sell
+                types.SimpleNamespace(time=1000, time_msc=1000300, bid=100.0, ask=100.4, last=100.3, volume=1, volume_real=1.0, flags=0),  # > mid -> buy
+                types.SimpleNamespace(time=1000, time_msc=1000400, bid=100.0, ask=100.4, last=100.1, volume=1, volume_real=1.0, flags=0),  # < mid -> sell
+            ]
+            parsed_lr, mode_lr, _, _ = mt5_bridge.classify_ticks(lr_rows)
+            self.assertEqual(mode_lr, "exchange")
+            self.assertEqual([t["b"] for t in parsed_lr], [True, False, True, False])
+
+            # OTC spread-twitch filter: symmetric bid/ask widening with zero volume is dropped.
+            spread_rows = [
+                types.SimpleNamespace(time=1000, time_msc=1000100, bid=2650.0, ask=2650.2, last=0.0, volume=0, volume_real=0.0, flags=0),
+                types.SimpleNamespace(time=1000, time_msc=1000200, bid=2649.9, ask=2650.3, last=0.0, volume=0, volume_real=0.0, flags=0),  # pure widen, same mid 2650.1
+                types.SimpleNamespace(time=1000, time_msc=1000300, bid=2650.2, ask=2650.4, last=0.0, volume=0, volume_real=0.0, flags=0),  # mid rises -> buy
+            ]
+            parsed_sp, mode_sp, _, _ = mt5_bridge.classify_ticks(spread_rows)
+            self.assertEqual(mode_sp, "proxy")
+            self.assertEqual(len(parsed_sp), 2)
+            self.assertTrue(parsed_sp[1]["b"])
         finally:
             mt5_bridge.CLOCK = old_clock
 

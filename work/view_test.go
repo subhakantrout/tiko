@@ -88,9 +88,11 @@ func testAppFrom(set settings) *application {
 	return a
 }
 
-// chartLeft is where the chart starts in a test window 1320 wide: right of
-// the drawing tools.
-func chartLeft(a *application) float32 { return 1320 - watchW - panelGap - axisW - a.plotW }
+// chartLeft is where the chart starts in a test window 1320 wide: left of
+// the price axis, watchlist, and right utility rail.
+func chartLeft(a *application) float32 {
+	return 1320 - rightRailW - panelGap - watchW - panelGap - axisW - a.plotW
+}
 
 func testPoint(x, y float32) ui.Point { return ui.Point{X: x, Y: y} }
 

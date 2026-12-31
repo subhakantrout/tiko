@@ -54,11 +54,10 @@ var settingsPages = []struct {
 	{"About", aboutIcon, (*application).aboutPage, nil},
 }
 
-// resetStyle puts the chart's style back as it starts, the theme kept.
+// resetStyle puts the chart's style back to the user's saved default (or
+// TradingView's defaultStyle), keeping the canvas theme.
 func (a *application) resetStyle() {
-	theme := a.set.Chart.Theme
-	a.set.Chart = defaultStyle()
-	a.set.Chart.Theme = theme
+	a.applyDefaultStyle(true)
 }
 
 // choice is the field handle retained by the position model.
@@ -68,6 +67,7 @@ func (a *application) openSettings() {
 	a.refreshKlineCache()
 	defer a.publishUI()
 	a.before, a.editing, a.dialog = a.set.Chart, true, true
+	a.styleTplMenu, a.styleTplNaming = false, false
 	a.oandaBefore = a.set.Oanda
 	a.goldProxyBefore = a.set.GoldProxy
 	a.goldProxyVenueBefore = a.set.GoldProxyVenue
@@ -107,6 +107,7 @@ func (a *application) openSettingsPage(label string) {
 func (a *application) closeSettings(keep bool) {
 	defer a.publishUI()
 	a.editing, a.dialog = false, false
+	a.styleTplMenu, a.styleTplNaming = false, false
 	if keep {
 		if limit, ok := validateKlineCacheInput(a.klineCacheInput); ok {
 			a.set.KlineCacheMB = limit
@@ -239,13 +240,13 @@ func (a *application) settingsDialog(t *ui.Theme, k palette) {
 	revision := modelValue(a, func() int { return a.settingsRevision })
 	wh := func() float32 { return min(680, c.Size().Get().Height-48) }
 	dialogBase(&a.dialog, func(backdrop, panel ui.Element) {
-		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.45)))
+		dialogBackdrop(backdrop)
 
-		panel.Style(s.Width(720), s.Height(wh), s.Radius(10))
+		panel.Style(s.Width(760), s.Height(wh))
 		if a.phone {
-			a.dialogSize(panel, c.Size(), 720, 680, 10)
+			a.dialogSize(panel, c.Size(), 760, 680, 12)
 		}
-		panel.Style(s.Background(k.bg), s.BorderWidth(1), s.BorderColor(k.line), s.Shadow(s.BoxShadow{Y: 12, Blur: 40, Color: s.RGBA(0, 0, 0, 0.35)})).Label(lang.T("Chart settings"))
+		dialogCard(panel, 12).Label(lang.T("Chart settings"))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			dialogHeader(t, k, "Settings", "Close settings", func() { a.closeSettings(false) })
 			// A phone has the pages over what they set, not beside it.
@@ -266,7 +267,7 @@ func (a *application) settingsDialog(t *ui.Theme, k palette) {
 						})
 					})
 				} else {
-					ui.Column().Style(s.Width(168), s.NoShrink(true), s.Height(s.Fill), s.Padding(s.Pad(4, 10, 0, 12).Logical()), s.Gap(2)).Children(func() {
+					ui.Column().Style(s.Width(188), s.NoShrink(true), s.Height(s.Fill), s.Padding(s.Pad(4, 12, 12, 12).Logical()), s.Gap(2), s.BorderWidth(0, 1, 0, 0), s.BorderColor(s.RGBA(255, 255, 255, 0.06))).Children(func() {
 						ui.DynamicOn(page.Get, func(int) {
 							for i, pg := range settingsPages {
 								a.pageButton(t, k, i, pg.label, pg.icon)
@@ -278,7 +279,7 @@ func (a *application) settingsDialog(t *ui.Theme, k palette) {
 					i := state[0]
 					pg := settingsPages[i]
 					view := ui.ScrollView().Key("settings-"+pg.label).Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0))
-					pad := s.Padding(s.Pad(0, 28, 24, 16).Logical())
+					pad := s.Padding(s.Pad(0, 32, 24, 24).Logical())
 					if a.phone {
 						view.Style(s.Width(s.Fill), s.MinHeight(0))
 						pad = s.Padding(0, 14, 24, 14)
@@ -290,19 +291,24 @@ func (a *application) settingsDialog(t *ui.Theme, k palette) {
 					})
 				})
 			})
-			ui.Row().Style(s.Width(s.Fill), s.Height(64), s.NoShrink(true), s.Padding(0, 20), s.Gap(10), s.Align(s.Center), s.BorderColor(k.line), s.BorderWidth(1, 0, 0, 0)).Children(func() {
-				ui.Show(func() bool { return settingsPages[page.Get()].reset != nil }, func() {
-					ui.Button(lang.T("Reset to defaults")).OnClick(func() {
-						settingsPages[a.page].reset(a)
-						a.settingsRevision++
-						a.publishUI()
-					})
+			ui.Row().Style(s.Width(s.Fill), s.Height(64), s.NoShrink(true), s.Padding(0, 20), s.Gap(10), s.Align(s.Center), s.BorderColor(s.RGBA(255, 255, 255, 0.08)), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+				ui.DynamicOn(page.Get, func(i int) {
+					switch {
+					case i < 4:
+						a.settingsTemplateButton(t, k)
+					case settingsPages[i].reset != nil:
+						ui.Button(lang.T("Reset to defaults")).OnClick(func() {
+							settingsPages[a.page].reset(a)
+							a.settingsRevision++
+							a.publishUI()
+						})
+					}
 				})
 				ui.Box().Style(s.Grow(1))
-				ui.Button(lang.T("Cancel")).OnClick(func() {
+				modalCancelButton(lang.T("Cancel"), func() {
 					a.closeSettings(false)
 				})
-				ui.PrimaryButton(lang.T("OK")).OnClick(func() {
+				modalOkButton(lang.T("OK"), func() {
 					a.closeSettings(true)
 				})
 			})
@@ -312,17 +318,17 @@ func (a *application) settingsDialog(t *ui.Theme, k palette) {
 
 func (a *application) pageButton(t *ui.Theme, k palette, i int, label string, icon *ui.SVG) {
 	key, label := label, lang.T(label)
-	b := ui.Row().Key("page-"+key).Style(s.Width(s.Fill), s.Height(36), s.Padding(0, 10), s.Gap(10), s.Align(s.Center), s.Radius(6), s.Cursor(s.CursorPointer)).Label(label)
-	col, weight := t.Text, 400
+	b := ui.Row().Key("page-"+key).Style(s.Width(s.Fill), s.Height(36), s.Padding(0, 12), s.Gap(11), s.Align(s.Center), s.Radius(8), s.Cursor(s.CursorPointer)).Label(label)
+	col, iconCol, weight := s.Hex("#b2b5be"), s.Hex("#9598a1"), 400
 	switch {
 	case i == a.page:
-		b.Style(s.Background(k.field))
-		weight = 600
+		b.Style(s.Background(k.sel))
+		col, iconCol, weight = s.Hex("#f3f4f6"), s.Hex("#f3f4f6"), 600
 	default:
 		b.Style(s.Hover(s.Background(k.hover)))
 	}
 	b.Children(func() {
-		ui.Icon(icon).Style(s.Width(16), s.Height(16), s.TextColor(col))
+		ui.Icon(icon).Style(s.Width(16), s.Height(16), s.TextColor(iconCol))
 		ui.Text(label).Style(s.FontSize(13), s.FontWeight(s.Weight(weight)), s.TextColor(col), s.SingleLine(true))
 	})
 	b.OnClick(func() {
@@ -331,11 +337,11 @@ func (a *application) pageButton(t *ui.Theme, k palette, i int, label string, ic
 	})
 }
 
-// The helpers below take what they say in Chinese, as their keys, and say
-// it in the language shown.
+// The helpers below take English strings as their keys and display them in the
+// active language.
 
 func section(t *ui.Theme, title string) {
-	ui.Text(lang.T(title)).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(t.Text), s.Padding(22, 0, 6, 0))
+	microSection(t, title)
 }
 
 // sectionNote says what a section is for, under its title.
@@ -471,6 +477,35 @@ func (a *application) candlesPage(t *ui.Theme, k palette) {
 		a.checkRow(&st.RenkoWicks, "Show wicks", func() {
 			ui.Text(lang.T("Highs and lows then include the wicks, which changes indicators, backtests and automatic trading that is running")).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Grow(1), s.MinWidth(0))
 		})
+	})
+	ui.Show(modelValue(a, func() bool { return st.Type == "footprint" }), func() {
+		tier, detail := a.orderflowTier(a.symbol)
+		row("Data tier", func() {
+			pill(tier, k.accent, 20)
+			ui.Text(detail).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Grow(1), s.MinWidth(0))
+		})
+		row("Footprint mode", func() {
+			a.dropdown("Footprint mode", fpModes, st.FPMode, func(v string) { st.FPMode = v })
+		})
+		row("Imbalance ratio", func() {
+			ratio := st.FPImbRatio
+			if ratio <= 0 {
+				ratio = fpImbalance
+			}
+			rv := ui.NewSignal(ratio)
+			ui.NumberInput(rv, 1.5, 20, 0.5, preciseInput).OnChange(func() { st.FPImbRatio = rv.Peek(); a.cell.repaintData() }).Key("fp-imb-ratio").Style(s.NoShrink(true)).Label(lang.T("Imbalance ratio"))
+			ui.Text(lang.T("× diagonal opposite")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
+		})
+		row("Min imbalance vol", func() {
+			mv := ui.NewSignal(st.FPImbMin)
+			ui.NumberInput(mv, 0, 1e9, 1, preciseInput).OnChange(func() { st.FPImbMin = mv.Peek(); a.cell.repaintData() }).Key("fp-imb-min").Style(s.NoShrink(true)).Label(lang.T("Min imbalance vol"))
+			ui.Text(lang.T("0 for Auto")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
+		})
+		va, stacked, unf, stats := !st.FPNoVA, !st.FPNoStacked, !st.FPNoUnfinished, !st.FPNoStats
+		a.checkRow(&va, "Value Area (70%)", nil, func() { st.FPNoVA = !va })
+		a.checkRow(&stacked, "Stacked imbalances (3+)", nil, func() { st.FPNoStacked = !stacked })
+		a.checkRow(&unf, "Unfinished auctions", nil, func() { st.FPNoUnfinished = !unf })
+		a.checkRow(&stats, "Bar stats (Δ / Δ% / Vol)", nil, func() { st.FPNoStats = !stats })
 	})
 	section(t, "Color")
 	row("Quick colors", func() {
@@ -895,15 +930,16 @@ func (a *application) syncPickDialog(t *ui.Theme, k palette) {
 	}
 	c := ui.Current()
 	dialogBase(&a.syncer.asks, func(backdrop, panel ui.Element) {
-		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.45)))
-		panel.Style(s.Width(func() float32 { return min(440, c.Size().Get().Width-32) }), s.Radius(10), s.Background(k.bg), s.BorderWidth(1), s.BorderColor(k.line), s.Shadow(s.BoxShadow{Y: 12, Blur: 40, Color: s.RGBA(0, 0, 0, 0.35)})).Label(lang.T("Which setup to use?"))
+		dialogBackdrop(backdrop)
+		panel.Style(s.Width(func() float32 { return min(440, c.Size().Get().Width-32) }))
+		dialogCard(panel, 12).Label(lang.T("Which setup to use?"))
 		ui.Column().Style(s.Width(s.Fill)).Children(func() {
 			dialogHeader(t, k, "Which setup to use?", "Do not sync", a.stopSync)
 			ui.Column().Style(s.Width(s.Fill), s.Padding(0, 24, 24, 24)).Children(func() {
 				ui.Text(lang.F("There is already a synced setup, saved %s, and it differs from the one here. Pick one: from then on every device shows it, whichever you change. The other is backed up first.", a.syncer.asksSaved.Local().Format("2006-01-02 15:04"))).Style(s.FontSize(13), s.TextColor(t.Text), s.Padding(0, 0, 12, 0))
 				buttonsRight(func() {
-					ui.Button(lang.T("Use this one")).OnClick(func() { a.pickSync(pickHere) })
-					ui.PrimaryButton(lang.T("Use the synced one")).OnClick(func() { a.pickSync(pickTheirs) })
+					modalCancelButton(lang.T("Use this one"), func() { a.pickSync(pickHere) })
+					modalOkButton(lang.T("Use the synced one"), func() { a.pickSync(pickTheirs) })
 				})
 			})
 		})

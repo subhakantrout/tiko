@@ -32,8 +32,8 @@ const (
 // TradingView's: of their own, not the candles', which can be lost on the
 // background (white rising candles on white).
 const (
-	barUp   = "#26a69a"
-	barDown = "#ef5350"
+	barUp   = "#089981"
+	barDown = "#f23645"
 )
 
 type plotDef struct {

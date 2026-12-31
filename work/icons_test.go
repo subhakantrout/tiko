@@ -274,7 +274,8 @@ func TestIconsShow(t *testing.T) {
 	top := image.Rect(0, 0, 500, topChrome)
 	left := int(chartLeft(a))
 	legend := image.Rect(left, topChrome, left+300, topChrome+40)
-	watch := image.Rect(1320-watchW, topChrome, 1320, 820)
+	watchRight := 1320 - rightRailW - panelGap
+	watch := image.Rect(watchRight-watchW, topChrome, watchRight, 820)
 	img := tt.Image()
 	if n := count(img, top, magenta); n < disc*3/4 { // the market's mark, one there now
 		t.Fatalf("%d icon pixels in the top bar", n)
@@ -450,7 +451,8 @@ func TestPerpLogos(t *testing.T) {
 			t.Errorf("%s's logo not asked for: %v", code, f.got)
 		}
 	}
-	watch := image.Rect(1320-watchW, topChrome, 1320, 820)
+	watchRight := 1320 - rightRailW - panelGap
+	watch := image.Rect(watchRight-watchW, topChrome, watchRight, 820)
 	if n := count(tt.Image(), watch, magenta); n < 2*200 {
 		t.Errorf("%d logo pixels in the watchlist, want two discs'", n)
 	}

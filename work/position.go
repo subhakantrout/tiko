@@ -162,28 +162,32 @@ func (a *application) drawPosition(p *ui.Painter, plot ui.Rect, m mapper, k pale
 		return ui.Rect{X: l, Y: min(y0, y1), W: r - l, H: float32(math.Abs(float64(y1 - y0)))}
 	}
 	profit, loss := d.Color.or(mygostyle.Hex(barUp)), d.Color2.or(mygostyle.Hex(barDown))
-	p.Fill(box(ye, yt), profit.Alpha(0.2), 0)
-	p.Fill(box(ye, ys), loss.Alpha(0.2), 0)
-	p.Line(l, ye, r, ye, 1, k.muted)
+	p.Fill(box(ye, yt), profit.Alpha(0.18), 0)
+	p.Fill(box(ye, ys), loss.Alpha(0.18), 0)
+	// Crisp horizontal zone boundaries & translucent entry line (TradingView style).
+	p.Line(l, yt, r, yt, 1, profit.Alpha(0.75))
+	p.Line(l, ys, r, ys, 1, loss.Alpha(0.75))
+	p.Line(l, ye, r, ye, 1, k.text.Alpha(0.75))
 	if !statsOn(d) {
 		return
 	}
 
 	entry := d.Pts[0].P
 	dec := a.chartDecimals(entry)
-	// tag puts text in a label of color c, centered at cx, its near edge at y
-	// and going up (above) or down.
+	// tag puts text in a crisp translucent pill bordered in c.
 	cx := (l + r) / 2
 	tag := func(text string, c mygostyle.Color, y float32, above bool) {
-		sp := span(text, positionLabelSize, onColor(c), positionLabelWeight)
-
+		sp := span(text, positionLabelSize, c, positionLabelWeight)
 		w, h := paintTextSize(p, 0, sp)
 		bw, bh := w+12, h+6
 		by := y + 4
 		if above {
 			by = y - 4 - bh
 		}
-		p.Fill(ui.Rect{X: cx - bw/2, Y: by, W: bw, H: bh}, c, 3)
+		pillRect := ui.Rect{X: cx - bw/2, Y: by, W: bw, H: bh}
+		p.Fill(pillRect, k.bg.Alpha(0.9), 4)
+		p.Fill(pillRect, c.Alpha(0.14), 4)
+		p.Border(pillRect, c.Alpha(0.85), 1, 4)
 		p.RichText(cx-w/2, by+3, 0, sp)
 	}
 	tag(lang.F("TP %s", moveText(d, d.Pts[1].P, dec)), profit, yt, yt < ye)
@@ -194,7 +198,9 @@ func (a *application) drawPosition(p *ui.Painter, plot ui.Rect, m mapper, k pale
 	// The label sits just above the entry line, leaving the line's middle
 	// for the drag grip that moves the entry up and down.
 	ly := ye - h - 12
-	p.Fill(ui.Rect{X: cx - w/2 - 6, Y: ly, W: w + 12, H: h + 6}, k.label, 3)
+	entryRect := ui.Rect{X: cx - w/2 - 6, Y: ly, W: w + 12, H: h + 6}
+	p.Fill(entryRect, k.label.Alpha(0.92), 4)
+	p.Border(entryRect, k.line.Alpha(0.9), 1, 4)
 	p.RichText(cx-w/2, ly+3, 0, sp)
 }
 

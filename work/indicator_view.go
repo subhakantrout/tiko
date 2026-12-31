@@ -173,6 +173,9 @@ func (a *application) legends(t *ui.Theme, k palette, index *ui.Signal[int], hei
 			if len(values) > 0 {
 				row(a.legendReadout(func(i int) []ui.Span { _, spans := a.legendSpans(k, i); return spans }).Style(mygostyle.Margin(mygostyle.Pad(0, 0, 2, 4).Logical())))
 			}
+			if a.set.Paper.On && a.trades() && !a.replay.active && !a.phone && a.cell == a.activeCell() {
+				row(a.quickTradeButtons(t, k))
+			}
 			for _, cs := range a.compares {
 				row(a.compareLegendRow(t, k, cs, i))
 			}
@@ -282,14 +285,15 @@ func (a *application) switches(t *ui.Theme, k palette, ind *indicator, kind *ind
 	if !ind.Toggles || len(kind.switches()) == 0 {
 		return ui.Element{}
 	}
-	return ui.Column().Key(fmt.Sprintf("switches-%d", ind.ID)).Style(mygostyle.AlignSelf(mygostyle.Start), mygostyle.Margin(mygostyle.Pad(0, 0, 4, 8).Logical()), mygostyle.Padding(4, 10), mygostyle.Gap(2), mygostyle.Radius(6), mygostyle.Background(a.set.Chart.Background.or(k.bg).Alpha(0.92)), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).Children(func() {
+	ck := chromePalette()
+	return ui.Column().Key(fmt.Sprintf("switches-%d", ind.ID)).Style(mygostyle.AlignSelf(mygostyle.Start), mygostyle.Margin(mygostyle.Pad(0, 0, 4, 8).Logical()), mygostyle.Padding(4, 10), mygostyle.Gap(2), mygostyle.Radius(6), mygostyle.Background(ck.bg.Alpha(0.94)), mygostyle.BorderWidth(1), mygostyle.BorderColor(ck.line)).Children(func() {
 		group := ""
 		for _, p := range kind.switches() {
 			pd := kind.params[p]
 			if pd.group != group {
 				group = pd.group
 				if group != "" {
-					ui.Text(group).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true), mygostyle.Margin(4, 0, 0, 0))
+					ui.Text(group).Style(mygostyle.FontSize(11), mygostyle.TextColor(ck.muted), mygostyle.SingleLine(true), mygostyle.Margin(4, 0, 0, 0))
 				}
 			}
 			on := ind.Params[p] != 0
@@ -334,9 +338,9 @@ func (a *application) legendRow(t *ui.Theme, k palette, ind *indicator, kind *in
 	}
 	row.Style(mygostyle.Hover(mygostyle.Background(a.set.Chart.Background.or(k.bg)), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)))
 	row.Children(func() {
-		name := t.Text
+		name := k.text
 		if ind.Hidden {
-			name = t.TextMuted.Alpha(0.6)
+			name = k.muted.Alpha(0.65)
 		}
 		// The buttons go between the name (and strategy pill) and the values, as
 		// TradingView's: neither the name nor the clickable backtest pill moves
@@ -346,7 +350,7 @@ func (a *application) legendRow(t *ui.Theme, k palette, ind *indicator, kind *in
 			// A script's inputs can run past the chart, taking the buttons after them
 			// along (#128): cut short, as TradingView's legend does.
 			if short := shorten(param, legendInputs); showInputs && short != "" {
-				title = append(title, span(" "+short, 12, t.TextMuted, 0))
+				title = append(title, span(" "+short, 12, k.muted, 0))
 			}
 			name := fixedText(title...).Style(mygostyle.Margin(mygostyle.Pad(0, 4, 0, 0).Logical())).IgnoreInput(drag)
 			if a.mobile { // a finger's buttons take most of a phone: a long name is cut while they are out
@@ -398,7 +402,7 @@ func (a *application) legendRow(t *ui.Theme, k palette, ind *indicator, kind *in
 		case kind.script != nil && !ind.Hidden:
 			ui.Dynamic(func() {
 				if w := wrong.Get(); w.why != "" {
-					ink := t.TextMuted
+					ink := k.muted
 					if w.stopped {
 						ink = k.down
 					}
@@ -407,7 +411,7 @@ func (a *application) legendRow(t *ui.Theme, k palette, ind *indicator, kind *in
 			})
 		case kind.live != nil && !ind.Hidden:
 			cl := a.cell
-			ui.Text(func() (hint string) { cl.dataRevision.Get(); a.on(cl, func() { hint, _ = a.liveHint(kind) }); return }).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true), mygostyle.Margin(mygostyle.Pad(0, 4, 0, 0).Logical()))
+			ui.Text(func() (hint string) { cl.dataRevision.Get(); a.on(cl, func() { hint, _ = a.liveHint(kind) }); return }).Style(mygostyle.FontSize(12), mygostyle.TextColor(k.muted), mygostyle.SingleLine(true), mygostyle.Margin(mygostyle.Pad(0, 4, 0, 0).Logical()))
 		}
 		ui.Show(func() bool { return hovered.Get() || ind.Hidden }, func() {
 			label, icon := "Hide indicator", eyeIcon
@@ -500,7 +504,7 @@ func (a *application) legendRow(t *ui.Theme, k palette, ind *indicator, kind *in
 				text, col := a.valueTextPrec(kind, v, ind.precision(kind)), ind.color(kind, j)
 				switch {
 				case kind.script != nil:
-					col = t.TextMuted
+					col = k.muted
 					if c, ok := plotColor(ind, kind, s, j, i-off); ok {
 						col = c.Alpha(1)
 					}
@@ -545,9 +549,9 @@ func (a *application) legendFold(t *ui.Theme, k palette, n int) ui.Element {
 	b := ui.ButtonBase().Key("ind-fold").Style(mygostyle.AlignSelf(mygostyle.Start), mygostyle.Height(20), mygostyle.Padding(0, 5, 0, 5), mygostyle.Gap(4), mygostyle.Margin(mygostyle.Pad(0, 0, 0, 4).Logical()), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Background(a.set.Chart.Background.or(k.bg).Alpha(0.85)), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T(label)).Tooltip(lang.T(label))
 	b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 	b.Children(func() {
-		ui.Icon(chevronIcon).Style(mygostyle.Width(11), mygostyle.Height(11), mygostyle.TextColor(t.TextMuted), mygostyle.Rotate(angle))
+		ui.Icon(chevronIcon).Style(mygostyle.Width(11), mygostyle.Height(11), mygostyle.TextColor(k.text), mygostyle.Rotate(angle))
 		if a.indCollapsed {
-			ui.Text(strconv.Itoa(n)).Style(mygostyle.FontSize(11), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
+			ui.Text(strconv.Itoa(n)).Style(mygostyle.FontSize(11), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(k.text), mygostyle.SingleLine(true))
 		}
 	})
 	b.OnClick(func() {
@@ -756,7 +760,13 @@ func (a *application) popover(anchor ui.Element, open *ui.Signal[bool], fn func(
 				}
 			})
 		}
-		panel.TabStop(false).FocusRing(false).AutoFocus().OnKey(func(ev ui.KeyEvent) bool {
+		panel.TabStop(false).FocusRing(false).AutoFocus().Style(
+			mygostyle.Background(modalSurface),
+			mygostyle.BorderWidth(1),
+			mygostyle.BorderColor(modalBorder),
+			mygostyle.Radius(10),
+			mygostyle.Shadow(mygostyle.BoxShadow{Y: 16, Blur: 48, Color: mygostyle.RGBA(0, 0, 0, 0.58)}),
+		).OnKey(func(ev ui.KeyEvent) bool {
 			switch {
 			case ev.Mods == 0 && ev.Key == ui.KeyDown:
 				m.step(1)
@@ -769,6 +779,92 @@ func (a *application) popover(anchor ui.Element, open *ui.Signal[bool], fn func(
 		})
 		fn(panel, m)
 	})
+}
+
+// TradingView-inspired obsidian modal surface tokens shared across every
+// dialog and popover so chrome stays uniform even over a light chart canvas.
+var (
+	modalSurface = mygostyle.Hex("#141519")
+	modalBorder  = mygostyle.RGBA(255, 255, 255, 0.10)
+	modalShadow  = mygostyle.BoxShadow{Y: 20, Blur: 60, Color: mygostyle.RGBA(0, 0, 0, 0.65)}
+)
+
+// dialogBackdrop applies the shared translucent scrim behind every modal.
+func dialogBackdrop(backdrop ui.Element) {
+	backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.52)))
+}
+
+// dialogCard applies the shared obsidian card surface, border, radius, and
+// elevation shadow to a modal panel.
+func dialogCard(panel ui.Element, radius float32) ui.Element {
+	return panel.Style(
+		mygostyle.Radius(radius),
+		mygostyle.Background(modalSurface),
+		mygostyle.BorderWidth(1),
+		mygostyle.BorderColor(modalBorder),
+		mygostyle.Shadow(modalShadow),
+	)
+}
+
+// dialogDrag makes el drag the enclosing dialogBase panel, clamping it inside
+// the window. Double-clicking el re-centers the modal back to (0, 0).
+func dialogDrag(el ui.Element) {
+	p := movingPanel
+	if p == nil {
+		return
+	}
+	el.Style(mygostyle.Cursor(mygostyle.CursorMove))
+	onHandleDrag(el, func(dx, dy float32) {
+		r := p.panel.LayoutBounds()
+		size := p.size.Get()
+		off := p.offset.Peek()
+		p.offset.Set(ui.Point{
+			X: clampTo(off.X+dx, -r.X, size.Width-r.X-r.W),
+			Y: clampTo(off.Y+dy, -r.Y, size.Height-r.Y-r.H),
+		})
+	}, nil, func() {
+		p.offset.Set(ui.Point{})
+	})
+}
+
+// modalCancelButton is the TradingView-style outlined secondary action pill.
+func modalCancelButton(label string, onClick func()) ui.Element {
+	b := ui.ButtonBase().Key(label).Label(label).Style(
+		mygostyle.Height(34), mygostyle.Padding(0, 18), mygostyle.NoShrink(true),
+		mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center),
+		mygostyle.Radius(7), mygostyle.Background(mygostyle.Transparent),
+		mygostyle.BorderWidth(1), mygostyle.BorderColor(mygostyle.RGBA(255, 255, 255, 0.24)),
+		mygostyle.Cursor(mygostyle.CursorPointer),
+		mygostyle.Hover(mygostyle.Background(mygostyle.RGBA(255, 255, 255, 0.08)), mygostyle.BorderColor(mygostyle.RGBA(255, 255, 255, 0.36))),
+	)
+	b.Children(func() {
+		ui.Text(label).Style(mygostyle.FontSize(13), mygostyle.FontWeight(500), mygostyle.TextColor(mygostyle.Hex("#e5e7eb")), mygostyle.SingleLine(true))
+	}).OnClick(onClick)
+	return b
+}
+
+// modalOkButton is the TradingView-style high-contrast solid light confirm pill.
+func modalOkButton(label string, onClick func()) ui.Element {
+	b := ui.ButtonBase().Key(label).Label(label).Style(
+		mygostyle.Height(34), mygostyle.Padding(0, 20), mygostyle.NoShrink(true),
+		mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center),
+		mygostyle.Radius(7), mygostyle.Background(mygostyle.Hex("#f3f4f6")),
+		mygostyle.Cursor(mygostyle.CursorPointer),
+		mygostyle.Hover(mygostyle.Background(mygostyle.Hex("#ffffff"))),
+	)
+	b.Children(func() {
+		ui.Text(label).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.TextColor(mygostyle.Hex("#0f0f11")), mygostyle.SingleLine(true))
+	}).OnClick(onClick)
+	return b
+}
+
+// microSection renders an uppercase TradingView-style micro-section label.
+func microSection(t *ui.Theme, title string) {
+	ui.Text(strings.ToUpper(lang.T(title))).Style(
+		mygostyle.FontSize(11), mygostyle.FontWeight(600),
+		mygostyle.TextColor(t.TextMuted), mygostyle.Padding(20, 0, 6, 0),
+		mygostyle.SingleLine(true),
+	)
 }
 
 func dialogBase(open *bool, fn func(backdrop, panel ui.Element), dismiss ...func()) {
@@ -785,6 +881,23 @@ func dialogBase(open *bool, fn func(backdrop, panel ui.Element), dismiss ...func
 	ui.DialogBase(signal, func(backdrop, panel ui.Element) {
 		off := ui.NewSignal(ui.Point{})
 		panel.Style(ui.LivePose(func() mygostyle.Transform { p := off.Get(); return mygostyle.Transform{X: p.X, Y: p.Y} }))
+		// Re-clamp dragged dialogs inside the viewport if the window shrinks.
+		ui.Watch(size.Get, func(sz, _ ui.Size) {
+			cur := off.Peek()
+			if cur.X == 0 && cur.Y == 0 {
+				return
+			}
+			r := panel.LayoutBounds()
+			if r.W <= 0 || r.H <= 0 {
+				return
+			}
+			baseX, baseY := (sz.Width-r.W)/2, (sz.Height-r.H)/2
+			nx := clampTo(cur.X, -baseX, sz.Width-baseX-r.W)
+			ny := clampTo(cur.Y, -baseY, sz.Height-baseY-r.H)
+			if nx != cur.X || ny != cur.Y {
+				off.Set(ui.Point{X: nx, Y: ny})
+			}
+		})
 		prev := movingPanel
 		movingPanel = &struct {
 			panel  ui.Element
@@ -805,23 +918,14 @@ func clampTo(v, lo, hi float32) float32 {
 	return max(lo, min(v, hi))
 }
 
-// dialogHeader is a dialog's title and its close button, named closeLabel,
-// both in Chinese and said in the language shown. Dragging it moves the
-// dialogBase it is in.
+// dialogHeader is a dialog's title and its close button, named closeLabel.
+// Dragging it moves the dialogBase it is in; double-clicking re-centers it.
 func dialogHeader(t *ui.Theme, k palette, title, closeLabel string, close func()) {
 	h := ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(56), mygostyle.NoShrink(true), mygostyle.Padding(mygostyle.Pad(0, 14, 0, 24).Logical()), mygostyle.Align(mygostyle.Center))
-	if p := movingPanel; p != nil {
-		h.Style(mygostyle.Cursor(mygostyle.CursorMove))
-		onHandleDrag(h, func(dx, dy float32) {
-			r := p.panel.LayoutBounds()
-			size := p.size.Get()
-			off := p.offset.Peek()
-			p.offset.Set(ui.Point{X: clampTo(off.X+dx, -r.X, size.Width-r.X-r.W), Y: clampTo(off.Y+dy, -r.Y, size.Height-r.Y-r.H)})
-		}, nil, nil)
-	}
+	dialogDrag(h)
 	h.Children(func() {
 		ui.Text(lang.T(title)).Style(mygostyle.FontSize(18), mygostyle.FontWeight(600), mygostyle.Grow(1))
-		x := ui.ButtonBase().Key(closeLabel).Style(mygostyle.Width(30), mygostyle.Height(30), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T(closeLabel))
+		x := ui.ButtonBase().Key(closeLabel).Style(mygostyle.Width(30), mygostyle.Height(30), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(7), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T(closeLabel))
 		x.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 		x.Children(func() {
 			ui.Icon(clearIcon).Style(mygostyle.Width(14), mygostyle.Height(14), mygostyle.TextColor(t.TextMuted))
@@ -962,14 +1066,9 @@ func (a *application) indicatorsDialog(t *ui.Theme, k palette) {
 	}
 	size := c.Size()
 	dialogBase(&a.indList, func(backdrop, panel ui.Element) {
-		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
-		ring, shade := mygostyle.RGBA(0, 0, 0, 0.06), mygostyle.RGBA(0, 0, 0, 0.2)
-		if t.Dark {
-			ring, shade = mygostyle.RGBA(255, 255, 255, 0.07), mygostyle.RGBA(0, 0, 0, 0.55)
-		}
-
-		a.dialogSize(panel, size, 860, 680, 18)
-		panel.Style(mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(ring), mygostyle.Shadow(mygostyle.BoxShadow{Y: 16, Blur: 48, Color: shade})).Label(lang.T("Add indicators"))
+		dialogBackdrop(backdrop)
+		a.dialogSize(panel, size, 860, 680, 14)
+		dialogCard(panel, 14).Label(lang.T("Add indicators"))
 		query := modelValue(a, func() string { return a.indQuery })
 		page := modelValue(a, func() string { return a.indPage })
 		selected := modelValue(a, func() int { return a.indIdx })
@@ -992,12 +1091,14 @@ func (a *application) indicatorsDialog(t *ui.Theme, k palette) {
 		})
 		hits := func() []*indKind { return a.indHits(a.indPage, a.indQuery) }
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
-			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(mygostyle.Pad(22, 20, 0, 28).Logical()), mygostyle.Align(mygostyle.Center)).Children(func() {
-				ui.Text(lang.T("Indicators")).Style(mygostyle.FontSize(22), mygostyle.FontWeight(700), mygostyle.Grow(1), mygostyle.SingleLine(true))
-				x := ui.ButtonBase().Key("Close the list of indicators").Style(mygostyle.Width(34), mygostyle.Height(34), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(8), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("Close the list of indicators"))
+			hdr := ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(mygostyle.Pad(20, 20, 0, 28).Logical()), mygostyle.Align(mygostyle.Center))
+			dialogDrag(hdr)
+			hdr.Children(func() {
+				ui.Text(lang.T("Indicators")).Style(mygostyle.FontSize(20), mygostyle.FontWeight(700), mygostyle.Grow(1), mygostyle.SingleLine(true))
+				x := ui.ButtonBase().Key("Close the list of indicators").Style(mygostyle.Width(32), mygostyle.Height(32), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(7), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("Close the list of indicators"))
 				x.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 				x.Children(func() {
-					ui.Icon(clearIcon).Style(mygostyle.Width(16), mygostyle.Height(16), mygostyle.TextColor(t.TextMuted))
+					ui.Icon(clearIcon).Style(mygostyle.Width(15), mygostyle.Height(15), mygostyle.TextColor(t.TextMuted))
 				}).OnClick(func() {
 					a.indList = false
 					a.publishUI()
@@ -1413,7 +1514,7 @@ func (a *application) indicatorDialog(t *ui.Theme, k palette) {
 	strategy := strategyKindUsable(kind)
 	said := ui.NewSignal("") // how the last import or export went
 	dialogBase(&a.indDialog, func(backdrop, panel ui.Element) {
-		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
+		dialogBackdrop(backdrop)
 		const headerH, tabsH = 56, 40
 		// A phone has no width for 添加警报 beside the rest: they take two rows.
 		stacked := a.phone && a.canAlertIndicator(kind)
@@ -1439,7 +1540,8 @@ func (a *application) indicatorDialog(t *ui.Theme, k palette) {
 			return max(0, h)
 		}
 
-		panel.Style(mygostyle.Width(540), mygostyle.MaxHeight(height), mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{Y: 12, Blur: 40, Color: mygostyle.RGBA(0, 0, 0, 0.35)})).Label(lang.F("%s settings", kind.short))
+		panel.Style(mygostyle.Width(540), mygostyle.MaxHeight(height))
+		dialogCard(panel, 12).Label(lang.F("%s settings", kind.short))
 		if a.phone {
 			panel.Style(mygostyle.Width(func() float32 { return size.Get().Width - 16 }))
 		}
@@ -1525,12 +1627,12 @@ func (a *application) indicatorDialog(t *ui.Theme, k palette) {
 			}
 			finish := func() {
 				ui.Box().Style(mygostyle.Grow(1))
-				finger(ui.Button(lang.T("Cancel"))).OnClick(func() {
+				finger(modalCancelButton(lang.T("Cancel"), func() {
 					a.closeIndicator(false)
-				})
-				finger(ui.PrimaryButton(lang.T("OK"))).OnClick(func() {
+				}))
+				finger(modalOkButton(lang.T("OK"), func() {
 					a.closeIndicator(true)
-				})
+				}))
 			}
 			footer := []mygostyle.Attr{mygostyle.Width(mygostyle.Fill), mygostyle.Height(footerH), mygostyle.NoShrink(true), mygostyle.Padding(0, 20), mygostyle.Gap(10), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(1, 0, 0, 0)}
 			line := []mygostyle.Attr{mygostyle.Width(mygostyle.Fill), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)}

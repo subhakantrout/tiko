@@ -22,6 +22,14 @@ type indTemplate struct {
 	Indicators []indicator
 }
 
+// styleTemplate is a saved chart visual settings preset (candles, colors,
+// grid, crosshair, legend, scales, margins, time format). Applying one keeps
+// the user's window layout (watchlist placement/size, zoom, tab width).
+type styleTemplate struct {
+	Name  string
+	Style style
+}
+
 type workspace struct {
 	Name   string
 	Layout string `json:",omitempty"`
@@ -52,6 +60,13 @@ func fixKept(s *settings) {
 	s.Templates = keepNamed(s.Templates, func(t *indTemplate) string { return t.Name })
 	for i := range s.Templates {
 		s.Templates[i].Indicators = fixIndicators(s.Templates[i].Indicators)
+	}
+	s.StyleTemplates = keepNamed(s.StyleTemplates, func(t *styleTemplate) string { return t.Name })
+	for i := range s.StyleTemplates {
+		s.StyleTemplates[i].Style.fix()
+	}
+	if s.DefaultStyle != nil {
+		s.DefaultStyle.fix()
 	}
 	s.Workspaces = keepNamed(s.Workspaces, func(w *workspace) string { return w.Name })
 	s.Workspaces = slices.DeleteFunc(s.Workspaces, func(w workspace) bool { return len(w.Charts) == 0 })
@@ -99,8 +114,229 @@ func putNamed[T any](list []T, v T, name func(*T) string) []T {
 	return append(list, v)
 }
 
-func templateName(t *indTemplate) string { return t.Name }
-func workspaceName(w *workspace) string  { return w.Name }
+func templateName(t *indTemplate) string        { return t.Name }
+func styleTemplateName(t *styleTemplate) string { return t.Name }
+func workspaceName(w *workspace) string         { return w.Name }
+
+// applyChartStyle copies visual chart preferences from src into dst while
+// preserving window layout geometry (watchlist placement/width/height/detail,
+// zoom, tab width) and optionally the canvas theme.
+func applyChartStyle(dst *style, src style, keepTheme bool) {
+	theme := dst.Theme
+	watch, watchH, watchW := dst.Watchlist, dst.WatchH, dst.WatchW
+	watchDetail, watchDetailH, watchFolded := dst.WatchDetail, dst.WatchDetailH, dst.WatchFolded
+	zoom, tabW := dst.Zoom, dst.TabWidth
+	*dst = src
+	dst.Watchlist, dst.WatchH, dst.WatchW = watch, watchH, watchW
+	dst.WatchDetail, dst.WatchDetailH, dst.WatchFolded = watchDetail, watchDetailH, watchFolded
+	dst.Zoom, dst.TabWidth = zoom, tabW
+	if keepTheme {
+		dst.Theme = theme
+	}
+	dst.fix()
+}
+
+// builtinStyleTemplates are curated TradingView-style presets available from
+// the Settings modal Template menu.
+func builtinStyleTemplates() []styleTemplate {
+	tvDark := defaultStyle()
+	tvDark.Theme = "dark"
+	tvDark.RightBars = 10
+	tvDark.VertGrid, tvDark.HorzGrid = true, true
+	tvDark.Background = hexColor(mygostyle.Hex("#0f1218"))
+	tvDark.VertColor = hexColor(mygostyle.RGBA(255, 255, 255, 0.045))
+	tvDark.HorzColor = hexColor(mygostyle.RGBA(255, 255, 255, 0.045))
+
+	tvLight := defaultStyle()
+	tvLight.Theme = "light"
+	tvLight.RightBars = 10
+	tvLight.VertGrid, tvLight.HorzGrid = true, true
+	tvLight.Background = hexColor(mygostyle.Hex("#ffffff"))
+	tvLight.VertColor = hexColor(mygostyle.RGBA(15, 23, 42, 0.055))
+	tvLight.HorzColor = hexColor(mygostyle.RGBA(15, 23, 42, 0.055))
+
+	mono := defaultStyle()
+	mono.Theme = "dark"
+	mono.RightBars = 10
+	mono.VertGrid = false
+	mono.Background = hexColor(mygostyle.Hex("#0b0c0e"))
+	mono.HorzColor = hexColor(mygostyle.RGBA(255, 255, 255, 0.04))
+	mono.Up = hexColor(mygostyle.Hex("#f3f4f6"))
+	mono.Down = hexColor(mygostyle.Hex("#262932"))
+	mono.BorderUp = hexColor(mygostyle.Hex("#f3f4f6"))
+	mono.BorderDown = hexColor(mygostyle.Hex("#6b7280"))
+	mono.WickUp = hexColor(mygostyle.Hex("#d1d5db"))
+	mono.WickDown = hexColor(mygostyle.Hex("#6b7280"))
+	mono.Ink = "custom"
+	mono.InkUp = hexColor(mygostyle.Hex("#089981"))
+	mono.InkDown = hexColor(mygostyle.Hex("#f23645"))
+
+	clean := defaultStyle()
+	clean.Theme = "dark"
+	clean.RightBars = 12
+	clean.VertGrid, clean.HorzGrid = false, false
+	clean.Watermark = false
+	clean.Background = hexColor(mygostyle.Hex("#111318"))
+
+	return []styleTemplate{
+		{Name: "TradingView Dark", Style: tvDark},
+		{Name: "TradingView Light", Style: tvLight},
+		{Name: "Monochrome Pro", Style: mono},
+		{Name: "Clean Canvas", Style: clean},
+	}
+}
+
+func (a *application) saveStyleTemplate(name string) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return
+	}
+	tp := styleTemplate{Name: name, Style: a.set.Chart}
+	a.set.StyleTemplates = putNamed(a.set.StyleTemplates, tp, styleTemplateName)
+	a.save()
+}
+
+func (a *application) applyStyleTemplate(st style, keepTheme bool) {
+	prevTheme := a.set.Chart.Theme
+	applyChartStyle(&a.set.Chart, st, keepTheme)
+	if a.set.Chart.Theme != prevTheme {
+		applyTheme(a.set.Chart.Theme)
+	}
+	a.settingsRevision++
+	a.publishUI()
+	a.cell.repaintData()
+}
+
+func (a *application) saveDefaultStyle() {
+	def := a.set.Chart
+	a.set.DefaultStyle = &def
+	a.save()
+	a.notify(lang.T("Saved current chart settings as default"), "")
+}
+
+func (a *application) applyDefaultStyle(keepTheme bool) {
+	if a.set.DefaultStyle != nil {
+		a.applyStyleTemplate(*a.set.DefaultStyle, keepTheme)
+		return
+	}
+	a.applyStyleTemplate(defaultStyle(), keepTheme)
+}
+
+func (a *application) deleteStyleTemplate(name string) {
+	a.set.StyleTemplates = slices.DeleteFunc(slices.Clone(a.set.StyleTemplates), func(o styleTemplate) bool { return o.Name == name })
+	a.save()
+	a.settingsRevision++
+	a.publishUI()
+}
+
+// settingsTemplateButton is the TradingView-style bottom-left "Template ⌄"
+// dropdown inside the Settings modal footer.
+func (a *application) settingsTemplateButton(t *ui.Theme, k palette) {
+	open := a.popup(&a.styleTplMenu)
+	b := ui.ButtonBase().Key("settings-template").Label(lang.T("Template")).Tooltip(lang.T("Chart settings templates and defaults")).Style(
+		mygostyle.Height(34), mygostyle.Padding(0, 12, 0, 14), mygostyle.Gap(8), mygostyle.NoShrink(true),
+		mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center),
+		mygostyle.Radius(7), mygostyle.Background(mygostyle.Transparent),
+		mygostyle.BorderWidth(1), mygostyle.BorderColor(mygostyle.RGBA(255, 255, 255, 0.16)),
+		mygostyle.Cursor(mygostyle.CursorPointer),
+		mygostyle.Hover(mygostyle.Background(mygostyle.RGBA(255, 255, 255, 0.08)), mygostyle.BorderColor(mygostyle.RGBA(255, 255, 255, 0.28))),
+		mygostyle.When(open, mygostyle.Background(mygostyle.RGBA(255, 255, 255, 0.10)), mygostyle.BorderColor(mygostyle.RGBA(255, 255, 255, 0.30))),
+	)
+	b.Children(func() {
+		ui.Text(lang.T("Template")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(500), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true))
+		ui.Icon(chevronIcon).Style(mygostyle.Width(10), mygostyle.Height(10), mygostyle.TextColor(t.TextMuted), mygostyle.Rotate(90))
+	}).OnClick(func() {
+		a.styleTplNaming = false
+		a.setPopup(&a.styleTplMenu, !a.styleTplMenu)
+	})
+	a.popover(b, open, func(_ ui.Element, m *menuKeys) {
+		type tplState struct {
+			naming, hasDef bool
+			count          int
+		}
+		state := modelValue(a, func() tplState { return tplState{a.styleTplNaming, a.set.DefaultStyle != nil, len(a.set.StyleTemplates)} })
+		ui.DynamicOn(state.Get, func(st tplState) {
+			ui.Column().Style(mygostyle.Width(264), mygostyle.Padding(6), mygostyle.Gap(2)).Children(func() {
+				item := func(key, label string, onClick func()) {
+					r := m.row(ui.Row().Key(key).Label(lang.T(label)).Style(
+						mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.Padding(0, 10),
+						mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Radius(5),
+						mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.Hover(mygostyle.Background(k.hover)),
+					))
+					r.Children(func() {
+						ui.Text(lang.T(label)).Style(mygostyle.FontSize(13), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true))
+					}).OnClick(onClick)
+				}
+				if st.naming {
+					taken := func(name string) bool {
+						return slices.ContainsFunc(a.set.StyleTemplates, func(o styleTemplate) bool { return o.Name == strings.TrimSpace(name) })
+					}
+					nameRow(k, "style-tpl-name", &a.styleTplName, &a.styleTplFocus, "Template name", taken, func(keep bool) {
+						if keep {
+							a.saveStyleTemplate(a.styleTplName)
+							a.setPopup(&a.styleTplMenu, false)
+						}
+						a.styleTplNaming = false
+						a.publishUI()
+					})
+				} else {
+					item("style-tpl-save", "Save as…", func() {
+						a.styleTplNaming = true
+						a.styleTplFocus = true
+						a.styleTplName = lang.F("My style %d", len(a.set.StyleTemplates)+1)
+						a.publishUI()
+					})
+				}
+				item("style-tpl-apply-default", "Apply defaults", func() {
+					a.applyDefaultStyle(true)
+					a.setPopup(&a.styleTplMenu, false)
+				})
+				item("style-tpl-save-default", "Save as default", func() {
+					a.saveDefaultStyle()
+					a.setPopup(&a.styleTplMenu, false)
+				})
+				if st.hasDef {
+					item("style-tpl-factory", "Reset to TradingView defaults", func() {
+						a.set.DefaultStyle = nil
+						a.applyStyleTemplate(defaultStyle(), true)
+						a.save()
+						a.setPopup(&a.styleTplMenu, false)
+					})
+				}
+				ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.Margin(4, 0), mygostyle.Background(k.line))
+				ui.Text(strings.ToUpper(lang.T("Presets"))).Style(mygostyle.FontSize(10.5), mygostyle.FontWeight(600), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(4, 10, 2, 10))
+				for i, tp := range builtinStyleTemplates() {
+					preset := tp
+					item(fmt.Sprintf("style-preset-%d", i), preset.Name, func() {
+						a.applyStyleTemplate(preset.Style, false)
+						a.setPopup(&a.styleTplMenu, false)
+					})
+				}
+				if len(a.set.StyleTemplates) > 0 {
+					ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.Margin(4, 0), mygostyle.Background(k.line))
+					ui.Text(strings.ToUpper(lang.T("Saved templates"))).Style(mygostyle.FontSize(10.5), mygostyle.FontWeight(600), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(4, 10, 2, 10))
+					for i, tp := range a.set.StyleTemplates {
+						saved := tp
+						row := m.row(ui.Row().Key(fmt.Sprintf("style-saved-%d", i)).Label(lang.F("Apply template %s", saved.Name)).Style(
+							mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.Padding(0, 6, 0, 10),
+							mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Radius(5),
+							mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.Hover(mygostyle.Background(k.hover)),
+						))
+						row.Children(func() {
+							ui.Text(saved.Name).Style(mygostyle.FontSize(13), mygostyle.TextColor(t.Text), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
+							legendButton(t, k, fmt.Sprintf("style-saved-del-%d", i), lang.F("Delete template %s", saved.Name), trashIcon).OnClick(func() {
+								a.deleteStyleTemplate(saved.Name)
+							})
+						}).OnClick(func() {
+							a.applyStyleTemplate(saved.Style, false)
+							a.setPopup(&a.styleTplMenu, false)
+						})
+					}
+				}
+			})
+		})
+	})
+}
 
 // saveTemplate keeps the active chart's indicators as name.
 func (a *application) saveTemplate(name string) {
@@ -211,7 +447,7 @@ func (a *application) templates(t *ui.Theme, k palette) {
 
 func (a *application) templateRows(t *ui.Theme, k palette) {
 	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(28), mygostyle.Padding(mygostyle.Pad(16, 12, 6, 0).Logical()), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
-		ui.Text(lang.T("Indicator templates")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text), mygostyle.Grow(1))
+		ui.Text(strings.ToUpper(lang.T("Indicator templates"))).Style(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1))
 		if !a.tplNaming && len(a.indicators) > 0 {
 			ui.Button(lang.T("Save as template")).Label(lang.T("Save the chart's indicators as a template")).OnClick(func() {
 				a.tplNaming, a.tplName, a.tplFocus = true, a.defaultTemplateName(), true
@@ -277,7 +513,7 @@ func (a *application) workspaces(t *ui.Theme, k palette, m *menuKeys) {
 func (a *application) workspaceRows(t *ui.Theme, k palette, m *menuKeys) {
 	ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.Margin(6, 0), mygostyle.Background(k.line))
 	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(0, 6, 4, 6), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
-		ui.Text(lang.T("Saved layouts")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
+		ui.Text(strings.ToUpper(lang.T("Saved layouts"))).Style(mygostyle.FontSize(10.5), mygostyle.FontWeight(600), mygostyle.TextColor(t.TextMuted))
 		ui.Box().Style(mygostyle.Grow(1)) // the button at the end, level with each layout's + and ×
 		if !a.wsNaming {
 			ui.Button(lang.T("Save layout")).Label(lang.T("Save the layout and each chart in it")).OnClick(func() {
@@ -322,8 +558,14 @@ func (a *application) workspaceRows(t *ui.Theme, k palette, m *menuKeys) {
 				col = k.accent
 			}
 			layoutIcon(root, col)
-			ui.Text(w.Name).Style(mygostyle.FontSize(13), mygostyle.MinWidth(0), mygostyle.MaxWidth(220), mygostyle.SingleLine(true))
-			ui.Box().Style(mygostyle.Grow(1)) // the + and the × sit at the row's end, however long the name
+			ui.Text(w.Name).Style(mygostyle.FontSize(13), mygostyle.MinWidth(0), mygostyle.MaxWidth(190), mygostyle.SingleLine(true))
+			ui.Box().Style(mygostyle.Grow(1)) // the action icons sit at the row's end, however long the name
+			if current {
+				legendButton(t, k, fmt.Sprintf("ws-update-%d", i), lang.F("Update layout %s", w.Name), saveIcon).OnClick(func() {
+					a.saveWorkspace(w.Name)
+					a.notify(lang.F("Updated layout %s", w.Name), "")
+				})
+			}
 			// A new tab from this layout, as the strip's + asks; the row itself
 			// opens it here.
 			legendButton(t, k, fmt.Sprintf("ws-new-%d", i), lang.F("New tab from layout %s", w.Name), plusIcon).OnClick(func() {

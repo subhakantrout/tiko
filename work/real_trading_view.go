@@ -1262,11 +1262,11 @@ func (a *application) buildRealTradingDialog(t *ui.Theme, k palette) {
 	}
 	size := c.Size()
 	a.tradingModal("real-report", func() { s.ReportOpen = false }, func() bool { return s.ReportOpen }, func(backdrop, panel ui.Element) {
-		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
-
-		panel.Style(mygostyle.Width(880), mygostyle.Height(func() float32 { return min(760, size.Get().Height-48) })).Style(mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).Label(lang.T("Live trading statistics"))
+		dialogBackdrop(backdrop)
+		panel.Style(mygostyle.Width(880), mygostyle.Height(func() float32 { return min(760, size.Get().Height-48) }))
+		dialogCard(panel, 12).Label(lang.T("Live trading statistics"))
 		if a.phone {
-			a.dialogSize(panel, size, 880, 760, 10)
+			a.dialogSize(panel, size, 880, 760, 12)
 		}
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
 			dialogHeader(t, k, "Live trading statistics", "Close live trading statistics", func() { s.ReportOpen = false; a.publishUI() })
@@ -1456,9 +1456,9 @@ func (a *application) realConfirmation(t *ui.Theme, k palette) {
 	action := s.Pending
 	size := c.Size()
 	a.tradingModal("real-confirmation", func() { s.Pending = nil }, func() bool { return s.Pending == action }, func(backdrop, panel ui.Element) {
-		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.5)))
-
-		panel.Style(mygostyle.Width(func() float32 { return min(620, size.Get().Width-32) })).Style(mygostyle.Height(func() float32 { return min(420, size.Get().Height-48) })).Style(mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent)).Label(lang.T("Confirm live trade"))
+		dialogBackdrop(backdrop)
+		panel.Style(mygostyle.Width(func() float32 { return min(620, size.Get().Width-32) }), mygostyle.Height(func() float32 { return min(420, size.Get().Height-48) }))
+		dialogCard(panel, 12).Style(mygostyle.BorderColor(k.accent)).Label(lang.T("Confirm live trade"))
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
 			dialogHeader(t, k, "Confirm live trade", "Cancel live trade", func() { s.Pending = nil; a.publishUI() })
 			ui.Column().Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.Padding(12, 24), mygostyle.Gap(12)).Children(func() {
@@ -1510,9 +1510,9 @@ func (a *application) realStopDialog(t *ui.Theme, k palette) {
 	s := &a.realTrade
 	position := *s.Editing
 	a.tradingModal("real-edit-stops", func() { s.Editing = nil }, func() bool { return s.Editing != nil }, func(backdrop, panel ui.Element) {
-		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.5)))
-
-		panel.Style(mygostyle.Width(500), mygostyle.Height(330), mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).Label(lang.T("Edit live TP/SL"))
+		dialogBackdrop(backdrop)
+		panel.Style(mygostyle.Width(500), mygostyle.Height(330))
+		dialogCard(panel, 12).Label(lang.T("Edit live TP/SL"))
 		if a.phone {
 			panel.Style(mygostyle.Width(func() float32 { return ui.Current().Size().Get().Width - 16 }))
 		}

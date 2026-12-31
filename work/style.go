@@ -18,6 +18,13 @@ type style struct {
 	Type                                   string  // "" candles, "hollow", "heikin", "renko", "bars", "line", "area", "baseline", "footprint"
 	RenkoBox                               float64 `json:",omitempty"` // Renko brick size; 0 for automatic ATR(14)
 	RenkoWicks                             bool    `json:",omitempty"` // Renko bricks show how far the price went the other way
+	FPMode                                 string  `json:",omitempty"` // "" Bid×Ask, "delta", "volume", "profile"
+	FPImbRatio                             float64 `json:",omitempty"` // diagonal imbalance ratio; 0 uses default 3.0
+	FPImbMin                               float64 `json:",omitempty"` // minimum volume to trigger imbalance; 0 uses auto
+	FPNoVA                                 bool    `json:",omitempty"` // hide 70% Value Area bracket (VAH/VAL)
+	FPNoStacked                            bool    `json:",omitempty"` // hide 3+ stacked imbalance zones
+	FPNoUnfinished                         bool    `json:",omitempty"` // hide unfinished auction markers
+	FPNoStats                              bool    `json:",omitempty"` // hide Delta / Delta% / Volume footer strip
 	Up, Down                               hexColor
 	Body, Borders, Wick                    bool
 	BorderUp, BorderDown, WickUp, WickDown hexColor // unset, the body's
@@ -130,6 +137,17 @@ func (st *style) fix() {
 	}
 	if st.RenkoBox < 0 || math.IsNaN(st.RenkoBox) || math.IsInf(st.RenkoBox, 0) {
 		st.RenkoBox = 0
+	}
+	switch st.FPMode {
+	case "", "delta", "volume", "profile":
+	default:
+		st.FPMode = ""
+	}
+	if st.FPImbRatio < 0 || st.FPImbRatio > 50 || math.IsNaN(st.FPImbRatio) || math.IsInf(st.FPImbRatio, 0) {
+		st.FPImbRatio = 0
+	}
+	if st.FPImbMin < 0 || math.IsNaN(st.FPImbMin) || math.IsInf(st.FPImbMin, 0) {
+		st.FPImbMin = 0
 	}
 	if st.TextSize < 9 || st.TextSize > 16 {
 		st.TextSize = d.TextSize
@@ -386,6 +404,7 @@ type option struct{ key, label string }
 var (
 	inkModes    = []option{{"", "Auto (border color when too light)"}, {"body", "Body color"}, {"custom", "Custom"}}
 	chartTypes  = []option{{"", "Candles"}, {"hollow", "Hollow candles"}, {"heikin", "Heikin Ashi"}, {"renko", "Renko"}, {"bars", "Bars"}, {"line", "Line"}, {"area", "Area"}, {"baseline", "Baseline"}, {"footprint", "Footprint"}}
+	fpModes     = []option{{"", "Bid × Ask"}, {"delta", "Delta"}, {"volume", "Volume"}, {"profile", "Split profile"}}
 	scaleModes  = []option{{"", "Regular"}, {"percent", "Percent"}, {"log", "Log"}}
 	buttonModes = []option{{"", "On mouse over the price scale"}, {"always", "Always"}, {"never", "Never"}}
 	lastPrices  = []option{{"", "Price labels and lines"}, {"value", "Price label only"}, {"line", "Price line only"}, {"none", "Hidden"}}

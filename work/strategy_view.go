@@ -369,7 +369,7 @@ func (a *application) strategyLegendPill(t *ui.Theme, k palette, id int64, kind 
 	if res.NetProfit < 0 {
 		tint, ink = k.down, k.down
 	} else if res.TotalTrades == 0 && res.PosSide == 0 {
-		tint, ink = k.muted, t.TextMuted
+		tint, ink = k.muted, k.muted
 	}
 	pillText := lang.F("Backtest %s (%d)", pctText(res.NetProfitPct, 1), res.TotalTrades)
 	b := ui.ButtonBase().Key(fmt.Sprintf("strat-pill-%d", id)).Style(mygostyle.Height(19), mygostyle.Padding(0, 6, 0, 6), mygostyle.Margin(mygostyle.Pad(0, 4, 0, 0).Logical()), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.BorderWidth(1), mygostyle.BorderColor(tint.Alpha(0.45))).Label(lang.F("%s strategy tester", kind.short)).Tooltip(a.tip(lang.T("Open strategy tester"), cmdStrategy))
@@ -438,9 +438,9 @@ func (a *application) strategyDialog(t *ui.Theme, k palette) {
 	}
 	size := c.Size()
 	a.tradingModal("strategy-report", func() { a.stratOpen = false; a.pickStrategyTrade(nil) }, func() bool { return a.stratOpen }, func(backdrop, panel ui.Element) {
-		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
-
-		panel.Style(mygostyle.Width(func() float32 { return min(900, size.Get().Width-32) })).Style(mygostyle.Height(func() float32 { return min(680, size.Get().Height-48) })).Style(mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{Y: 12, Blur: 40, Color: mygostyle.RGBA(0, 0, 0, 0.35)})).Label(lang.T("Strategy tester"))
+		dialogBackdrop(backdrop)
+		panel.Style(mygostyle.Width(func() float32 { return min(900, size.Get().Width-32) }), mygostyle.Height(func() float32 { return min(680, size.Get().Height-48) }))
+		dialogCard(panel, 12).Label(lang.T("Strategy tester"))
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
 			dialogHeader(t, k, "Strategy tester", "Close strategy tester", func() { a.stratOpen, a.stratMenu = false, false; a.pickStrategyTrade(nil) })
 			tradeRegion(a, func() strategySelection { return strategySelection{a.stratID, len(a.indicators)} }, func() {

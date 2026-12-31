@@ -293,8 +293,9 @@ func TestWatchColumn(t *testing.T) {
 	a.file = filepath.Join(t.TempDir(), "settings.json")
 	tt := newTester(a, false)
 	edge, ok := tt.Find("Drag to resize the watchlist")
-	if !ok || math.Abs(float64(edge.X-(1320-watchW))) > 1 {
-		t.Fatalf("the column's edge at %+v, want at %v", edge, 1320-watchW)
+	watchRight := float32(1320 - rightRailW - panelGap)
+	if !ok || math.Abs(float64(edge.X-(watchRight-watchW))) > 1 {
+		t.Fatalf("the column's edge at %+v, want at %v", edge, watchRight-watchW)
 	}
 	drag := func(dx float32) {
 		t.Helper()
@@ -310,7 +311,7 @@ func TestWatchColumn(t *testing.T) {
 		edge, _ = tt.Find("Drag to resize the watchlist")
 	}
 	drag(-60)
-	if a.set.Chart.WatchW != watchW+60 || loadSettings(a.file).Chart.WatchW != watchW+60 || math.Abs(float64(edge.X-(1320-watchW-60))) > 1 {
+	if a.set.Chart.WatchW != watchW+60 || loadSettings(a.file).Chart.WatchW != watchW+60 || math.Abs(float64(edge.X-(watchRight-watchW-60))) > 1 {
 		t.Fatalf("dragged 60 left: %v wide, saved %v, edge at %v", a.set.Chart.WatchW, loadSettings(a.file).Chart.WatchW, edge.X)
 	}
 	if _, ok := tt.Find("按涨跌排序"); !ok {

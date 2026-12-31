@@ -142,14 +142,14 @@ func (a *application) paperTopButton(t *ui.Theme, k palette) {
 	held := len(a.set.Paper.Acct.Positions) > 0
 	label := lang.T("Paper")
 	tip := lang.T("Paper trading with virtual money (no broker required)")
-	b := ui.ButtonBase().Key("paper-toggle").Style(mygostyle.Height(28), mygostyle.NoShrink(true), mygostyle.Padding(0, 8), mygostyle.Gap(5), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(5), mygostyle.Cursor(mygostyle.CursorPointer)).
+	b := ui.ButtonBase().Key("paper-toggle").Style(mygostyle.Height(26), mygostyle.NoShrink(true), mygostyle.Margin(0, 3), mygostyle.Padding(0, 11), mygostyle.Gap(5), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(13), mygostyle.BorderWidth(1), mygostyle.Cursor(mygostyle.CursorPointer)).
 		Label(label).Tooltip(tip).AccessSelected(on)
 	ink := t.Text
 	if on {
-		b.Style(mygostyle.Background(k.chosen), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.55)))
-		ink = mygostyle.Hex("#60a5fa")
+		b.Style(mygostyle.Background(k.chosen), mygostyle.BorderColor(k.accent.Alpha(0.75)))
+		ink = mygostyle.Hex("#7aa2ff")
 	} else {
-		b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+		b.Style(mygostyle.Background(mygostyle.Transparent), mygostyle.BorderColor(k.line), mygostyle.Hover(mygostyle.Background(k.hover), mygostyle.BorderColor(k.text.Alpha(0.3))))
 	}
 	b.Children(func() {
 		ui.Icon(paperIcon).Style(mygostyle.Width(15), mygostyle.Height(15), mygostyle.TextColor(ink))
@@ -160,6 +160,63 @@ func (a *application) paperTopButton(t *ui.Theme, k palette) {
 			ui.Box().Style(mygostyle.Width(6), mygostyle.Height(6), mygostyle.Radius(3), mygostyle.NoShrink(true), mygostyle.Background(k.up))
 		}
 	}).OnClick(a.togglePaper)
+}
+
+// quickTradeButtons renders TradingView-style translucent SELL | spread | BUY
+// one-click demo buttons directly beneath the chart legend while Paper Trading
+// is active.
+func (a *application) quickTradeButtons(_ *ui.Theme, k palette) ui.Element {
+	cl := a.cell
+	readQuote := func() (bid, ask, spread string) {
+		p, ok := a.livePrice()
+		if !ok {
+			return "—", "—", ""
+		}
+		var sp float64
+		if f := a.books[cl.symbol]; f != nil && len(f.top.Bids) > 0 && len(f.top.Asks) > 0 {
+			b, ak := f.top.Bids[0].Price, f.top.Asks[0].Price
+			if b > 0 && ak >= b {
+				return a.priceText(cl.symbol, b), a.priceText(cl.symbol, ak), strconv.FormatFloat(ak-b, 'f', min(a.chartDecimals(p), 5), 64)
+			}
+		}
+		if spec, ok := market.MT5SpecOf(cl.symbol); ok && spec.Spread > 0 && spec.Point > 0 {
+			sp = float64(spec.Spread) * spec.Point
+			return a.priceText(cl.symbol, p), a.priceText(cl.symbol, p+sp), strconv.Itoa(spec.Spread)
+		}
+		tx := a.priceText(cl.symbol, p)
+		return tx, tx, ""
+	}
+	sellCol := mygostyle.Hex("#f23645")
+	buyCol := mygostyle.Hex("#2962ff")
+	qBox := func(key, sideLabel string, side int, accent mygostyle.Color, priceFn func() string) {
+		b := ui.ButtonBase().Key(key).Label(lang.T(sideLabel)).Tooltip(lang.F("Instant demo %s order", sideLabel)).
+			Style(mygostyle.Height(36), mygostyle.MinWidth(74), mygostyle.Padding(2, 10), mygostyle.Radius(4),
+				mygostyle.Background(k.bg.Alpha(0.72)), mygostyle.BorderWidth(1), mygostyle.BorderColor(accent.Alpha(0.85)),
+				mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer),
+				mygostyle.Hover(mygostyle.Background(accent.Alpha(0.22))))
+		b.Children(func() {
+			ui.Column().Style(mygostyle.Align(mygostyle.Center), mygostyle.Gap(1)).Children(func() {
+				ui.Text(func() string {
+					cl.dataRevision.Get()
+					return priceFn()
+				}).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(700), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(accent), mygostyle.SingleLine(true))
+				ui.Text(sideLabel).Style(mygostyle.FontSize(8.5), mygostyle.FontWeight(700), mygostyle.TextColor(accent.Alpha(0.9)), mygostyle.SingleLine(true))
+			})
+		}).OnClick(func() {
+			a.paperOrder(side)
+		})
+	}
+	wrap := ui.Row().Key("quick-trade-btns").Style(mygostyle.AlignSelf(mygostyle.Start), mygostyle.Margin(mygostyle.Pad(4, 0, 4, 4).Logical()), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center))
+	wrap.Children(func() {
+		qBox("quick-sell", "SELL", -1, sellCol, func() string { b, _, _ := readQuote(); return b })
+		ui.Text(func() string {
+			cl.dataRevision.Get()
+			_, _, sp := readQuote()
+			return sp
+		}).Style(mygostyle.FontSize(10.5), mygostyle.FontWeight(500), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(k.muted), mygostyle.SingleLine(true))
+		qBox("quick-buy", "BUY", 1, buyCol, func() string { _, ak, _ := readQuote(); return ak })
+	})
+	return wrap
 }
 
 // livePrice is the market's traded price, never an adjusted chart price.
@@ -398,7 +455,7 @@ func (a *application) buildPaperBar(t *ui.Theme, _ palette, compact bool) {
 		bar = a.phoneDock
 	}
 	bar(func(grip func()) {
-		ui.Column().Key("paper-bar").Style(mygostyle.Padding(0, 6), mygostyle.Radius(8), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: mygostyle.RGBA(0, 0, 0, 0.35)})).Label(lang.T("Paper trading")).Children(func() {
+		ui.Column().Key("paper-bar").Style(mygostyle.Padding(0, 6), mygostyle.Radius(8), mygostyle.Background(k.bg.Alpha(0.92)), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 6, Blur: 18, Spread: 0, Color: mygostyle.RGBA(0, 0, 0, 0.45)})).Label(lang.T("Paper trading")).Children(func() {
 			a.tradeRow().Children(func() {
 				grip()
 				barW := a.chartEl.Size().Get().Width - axisW

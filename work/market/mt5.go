@@ -474,10 +474,24 @@ func MT5TickMode(sym string) string {
 	return ""
 }
 
-// ClearMT5TickModes clears cached tick-source modes (e.g. after switching MT5 terminals).
+// mt5HasBooks records whether an MT5 symbol has delivered a non-empty L2 DOM.
+var mt5HasBooks sync.Map // sym -> bool
+
+// MT5HasBook reports whether sym has published live Tier 2 DOM levels.
+func MT5HasBook(sym string) bool {
+	v, ok := mt5HasBooks.Load(sym)
+	return ok && v.(bool)
+}
+
+// ClearMT5TickModes clears cached tick-source modes and DOM availability
+// (e.g. after switching MT5 terminals).
 func ClearMT5TickModes() {
 	mt5TickModes.Range(func(k, _ any) bool {
 		mt5TickModes.Delete(k)
+		return true
+	})
+	mt5HasBooks.Range(func(k, _ any) bool {
+		mt5HasBooks.Delete(k)
 		return true
 	})
 }
@@ -488,6 +502,9 @@ type mt5Tick struct {
 	P    float64 `json:"p"`
 	Q    float64 `json:"q"`
 	B    bool    `json:"b"`
+	Bid  float64 `json:"bid"`
+	Ask  float64 `json:"ask"`
+	SP   float64 `json:"sp"`
 	Mode string  `json:"m"`
 	Err  string  `json:"error"`
 }
@@ -644,6 +661,7 @@ func (m MT5) StreamBook(ctx context.Context, sym string, fn func(*Book)) error {
 			return fmt.Errorf("mt5: %s", msg.Error)
 		}
 		if msg.Empty {
+			mt5HasBooks.Delete(sym)
 			return ErrBookUnavailable
 		}
 		bids := make(map[float64]float64, len(msg.Bids))
@@ -661,6 +679,7 @@ func (m MT5) StreamBook(ctx context.Context, sym string, fn func(*Book)) error {
 		if len(bids) == 0 && len(asks) == 0 {
 			continue
 		}
+		mt5HasBooks.Store(sym, true)
 		fn(&Book{Bids: bids, Asks: asks, ID: msg.T})
 	}
 }

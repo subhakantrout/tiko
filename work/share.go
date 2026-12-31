@@ -323,8 +323,9 @@ func (a *application) shareDialog(t *ui.Theme, k palette) {
 	}
 	closeShare := func() { a.sharing.Open = false; a.publishUI() }
 	dialogBase(&a.sharing.Open, func(backdrop, panel ui.Element) {
-		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
-		panel.Style(mygostyle.Width(560), mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{Y: 12, Blur: 40, Color: mygostyle.RGBA(0, 0, 0, 0.35)})).Label(lang.T("Share chart"))
+		dialogBackdrop(backdrop)
+		panel.Style(mygostyle.Width(560))
+		dialogCard(panel, 12).Label(lang.T("Share chart"))
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill)).Children(func() {
 			dialogHeader(t, k, "Share chart", "Close sharing", closeShare)
 			ui.DynamicOn(modelValue(a, func() int { return a.sharing.rev }).Get, func(int) { a.shareBody(t, k) })

@@ -580,9 +580,9 @@ func (a *application) compareLegendRow(t *ui.Theme, k palette, cs *compareSeries
 	row.Style(s.Hover(s.Background(a.set.Chart.Background.or(k.bg)), s.BorderWidth(1), s.BorderColor(k.line)))
 	row.Children(func() {
 		col := cs.color()
-		dotCol, nameCol := col, t.Text
+		dotCol, nameCol := col, k.text
 		if cs.Hidden {
-			dotCol, nameCol = col.Alpha(0.35), t.TextMuted.Alpha(0.6)
+			dotCol, nameCol = col.Alpha(0.35), k.muted.Alpha(0.65)
 		}
 		ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.NoShrink(true), s.Background(dotCol))
 		fixedText(ui.Span{Text: name, Style: s.Of(s.FontSize(12), s.FontWeight(500), s.TextColor(nameCol))}).Style(s.Margin(s.Pad(0, 2, 0, 0).Logical()))
@@ -607,12 +607,12 @@ func (a *application) compareLegendRow(t *ui.Theme, k palette, cs *compareSeries
 		}
 		switch {
 		case cs.Loading:
-			fixedText(span(lang.T("Loading…"), 12, t.TextMuted, 0)).Style(s.Margin(0, 4))
+			fixedText(span(lang.T("Loading…"), 12, k.muted, 0)).Style(s.Margin(0, 4))
 		case cs.Err != "":
 			fixedText(span(lang.T("Failed to load"), 12, k.down, 0)).Style(s.Margin(0, 4))
 		default:
 			a.legendReadout(func(i int) []ui.Span {
-				valText, valCol := "—", t.TextMuted
+				valText, valCol := "—", k.muted
 				bars, _ := a.displayBars()
 				if from, to, ok := a.visibleSpan(); ok && len(bars) > 0 && len(cs.Bars) > 0 {
 					pct := a.set.Chart.Scale == "percent" && from >= 0 && from < len(bars) && bars[from].C > 0

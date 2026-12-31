@@ -286,6 +286,7 @@ func (a *application) openPineEditor() {
 		}
 	}
 	tab := a.makeEditorTab(a.ed, "", lang.T("Untitled"), "", newScript(), false)
+	tab.saved = tab.st.Buffer.String()
 	a.addTabToEditor(a.ed, tab)
 }
 
@@ -574,16 +575,12 @@ func (a *application) editorDialog(t *ui.Theme, k palette) {
 		}
 	}
 	dialogBase(&open, func(backdrop, panel ui.Element) {
-		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
+		dialogBackdrop(backdrop)
 		panel.Style(
 			mygostyle.Width(func() float32 { return min(1080, size.Get().Width-48) }),
 			mygostyle.Height(func() float32 { return min(800, size.Get().Height-36) }),
-			mygostyle.Radius(10),
-			mygostyle.Background(k.bg),
-			mygostyle.BorderWidth(1),
-			mygostyle.BorderColor(k.line),
-			mygostyle.Shadow(mygostyle.BoxShadow{Y: 12, Blur: 40, Color: mygostyle.RGBA(0, 0, 0, 0.35)}),
-		).Label(title)
+		)
+		dialogCard(panel, 12).Label(title)
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
 			a.pineEditorBody(t, k, ed)
 		})
@@ -653,7 +650,11 @@ func (a *application) pineEditorBody(t *ui.Theme, k palette, ed *scriptEditor) {
 }
 
 func (a *application) editorTabBar(t *ui.Theme, k palette, ed *scriptEditor, curTab *scriptTab) {
-	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(34), mygostyle.NoShrink(true), mygostyle.Padding(0, 10), mygostyle.Gap(4), mygostyle.Align(mygostyle.Center), mygostyle.BorderWidth(0, 0, 1, 0), mygostyle.BorderColor(k.line)).Children(func() {
+	bar := ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(36), mygostyle.NoShrink(true), mygostyle.Padding(0, 10), mygostyle.Gap(4), mygostyle.Align(mygostyle.Center), mygostyle.BorderWidth(0, 0, 1, 0), mygostyle.BorderColor(k.line))
+	if !ed.docked {
+		dialogDrag(bar)
+	}
+	bar.Children(func() {
 		ui.Text("Pine").Style(mygostyle.FontSize(12), mygostyle.FontWeight(700), mygostyle.TextColor(k.accent), mygostyle.Padding(0, 6, 0, 2), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
 		for i, tab := range ed.tabs {
 			idx, tb := i, tab

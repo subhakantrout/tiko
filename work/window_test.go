@@ -84,7 +84,7 @@ func TestWatchlistGoesWhereChosen(t *testing.T) {
 	a := testApp()
 	a.set.DrawTools = false
 	tt := newTester(a, false)
-	if r, ok := tt.Find("ETH/USDT"); !ok || r.X < 1320-watchW {
+	if r, ok := tt.Find("ETH/USDT"); !ok || r.X < 1320-rightRailW-panelGap-watchW {
 		t.Fatalf("ETH's row at %+v, want on the right", r)
 	}
 	tt.MoveTo(testPoint(1319, 819)) // no crosshair in the picture
@@ -156,7 +156,7 @@ func TestPanelsOnTheStrip(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		a := testApp()
 		tt := newTester(a, dark)
-		k := paletteFor(dark)
+		k := chromePalette()
 		img := tt.Image()
 		x0 := int(chartLeft(a)) // the chart's left edge, past the tools' column
 		for _, p := range []struct {
@@ -166,7 +166,8 @@ func TestPanelsOnTheStrip(t *testing.T) {
 		}{
 			{"the gap under the toolbar", 600, topChrome - panelGap/2 - 1, k.strip},
 			{"the gap after the tools' column", x0 - panelGap/2 - 1, 400, k.strip},
-			{"the gap before the watchlist", 1320 - watchW - panelGap/2 - 1, 400, k.strip},
+			{"the gap before the watchlist", 1320 - rightRailW - panelGap - watchW - panelGap/2 - 1, 400, k.strip},
+			{"the gap before the right rail", 1320 - rightRailW - panelGap/2 - 1, 400, k.strip},
 			{"the toolbar", 600, tabBarHeight + titleBarHeight - 2, k.bg},
 		} {
 			if got := img.RGBAAt(p.x, p.y); !near8(got, p.want, 12) {

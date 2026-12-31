@@ -155,7 +155,8 @@ func TestSettingsReset(t *testing.T) {
 	a.set.Chart.Type, a.set.Chart.Theme, a.set.Chart.Up = "bars", "light", hexColor(mygostyle.Hex("#123456"))
 	tt := newTester(a, true)
 	openSettings(t, tt, "Candles")
-	click(t, tt, "Reset to defaults")
+	click(t, tt, "Template")
+	click(t, tt, "Apply defaults")
 	want := defaultStyle()
 	want.Theme = "light"
 	if a.set.Chart != want {
@@ -168,7 +169,7 @@ func TestSettingsReset(t *testing.T) {
 func TestScaleButtonsShowNearTheAxis(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)
-	corner := ui.Rect{X: 1320 - watchW - axisW + 3, Y: chartBottom(a) - timeH + 4, W: axisW - 6, H: 20}
+	corner := ui.Rect{X: 1320 - rightRailW - panelGap - watchW - axisW + 3, Y: chartBottom(a) - timeH + 4, W: axisW - 6, H: 20}
 	shows := func(x, y float32) bool {
 		tt.MoveTo(testPoint(x, y))
 		tt.Frame()
@@ -823,13 +824,13 @@ func TestSettingsConfirmsFollowTheirSwitch(t *testing.T) {
 	}
 	for _, page := range []string{"Data source", "Local API", "Sync", "Trade"} {
 		click(t, tt, page)
-		if tt.HasText("Reset to defaults") {
-			t.Errorf("恢复默认 on %s, which has none of the chart's style", page)
+		if tt.HasText("Reset to defaults") || tt.HasText("Template") {
+			t.Errorf("Template/reset button on %s, which has none of the chart's style", page)
 		}
 	}
 	click(t, tt, "Candles")
-	if !tt.HasText("Reset to defaults") {
-		t.Error("no 恢复默认 on K线")
+	if !tt.HasText("Template") {
+		t.Error("no Template menu on Candles")
 	}
 }
 

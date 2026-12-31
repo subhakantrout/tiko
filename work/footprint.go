@@ -72,6 +72,11 @@ func tradePace(sym string) *pacer {
 // the ask.
 type fpRow struct{ Bid, Ask float64 }
 
+type fpStack struct {
+	low, high int // indices into cachedLevels (inclusive)
+	bull      bool
+}
+
 // fpBar is a bar's trades by price, rows keyed by price/step floored, and
 // in all, and its oldest trade. It is the bar's order flow too: how many
 // trades, Σ price×qty and Σ price²×qty (for the VWAP), and the largest
@@ -85,11 +90,18 @@ type fpBar struct {
 	bigBuy    market.Trade
 	bigSell   market.Trade
 	first     market.Trade
-	// Cached merged levels avoid recomputing diagonal imbalances & POC for
-	// unchanged closed bars on every crosshair/pan repaint.
+	// Cached merged levels avoid recomputing diagonal imbalances, POC, 70%
+	// value area, stacked imbalances, and unfinished auctions on every repaint.
 	cachedMult   int64
+	cachedRatio  float64
+	cachedMin    float64
 	cachedN      int
 	cachedPOC    int
+	cachedVAL    int
+	cachedVAH    int
+	cachedUnfHi  bool
+	cachedUnfLo  bool
+	cachedStacks []fpStack
 	cachedLevels []fpLevel
 }
 
@@ -396,19 +408,37 @@ type fpLevel struct {
 
 // levels are the bar's rows, mult merged into each, lowest first, and the
 // one that traded most.
-func (b *fpBar) levels(mult int64) ([]fpLevel, int) { return b.levelsInto(mult, nil) }
-
-func (b *fpBar) levelsCached(mult int64) ([]fpLevel, int) {
-	b.seal()
-	if b.cachedMult == mult && b.cachedN == b.N && b.cachedLevels != nil {
-		return b.cachedLevels, b.cachedPOC
-	}
-	b.cachedLevels, b.cachedPOC = b.levelsInto(mult, b.cachedLevels)
-	b.cachedMult, b.cachedN = mult, b.N
-	return b.cachedLevels, b.cachedPOC
+func (b *fpBar) levels(mult int64) ([]fpLevel, int) {
+	lv, poc, _, _, _, _, _ := b.levelsIntoOpts(mult, fpImbalance, 0, nil)
+	return lv, poc
 }
 
 func (b *fpBar) levelsInto(mult int64, out []fpLevel) ([]fpLevel, int) {
+	lv, poc, _, _, _, _, _ := b.levelsIntoOpts(mult, fpImbalance, 0, out)
+	return lv, poc
+}
+
+func (b *fpBar) levelsCached(mult int64) ([]fpLevel, int) {
+	return b.levelsCachedOpts(mult, fpImbalance, 0)
+}
+
+func (b *fpBar) levelsCachedOpts(mult int64, ratio, minVol float64) ([]fpLevel, int) {
+	if ratio <= 0 {
+		ratio = fpImbalance
+	}
+	b.seal()
+	if b.cachedMult == mult && b.cachedRatio == ratio && b.cachedMin == minVol && b.cachedN == b.N && b.cachedLevels != nil {
+		return b.cachedLevels, b.cachedPOC
+	}
+	b.cachedLevels, b.cachedPOC, b.cachedVAL, b.cachedVAH, b.cachedUnfLo, b.cachedUnfHi, b.cachedStacks = b.levelsIntoOpts(mult, ratio, minVol, b.cachedLevels)
+	b.cachedMult, b.cachedRatio, b.cachedMin, b.cachedN = mult, ratio, minVol, b.N
+	return b.cachedLevels, b.cachedPOC
+}
+
+func (b *fpBar) levelsIntoOpts(mult int64, ratio, minVol float64, out []fpLevel) ([]fpLevel, int, int, int, bool, bool, []fpStack) {
+	if ratio <= 0 {
+		ratio = fpImbalance
+	}
 	b.seal()
 	out = out[:0]
 	for _, c := range b.cells {
@@ -421,22 +451,103 @@ func (b *fpBar) levelsInto(mult int64, out []fpLevel) ([]fpLevel, int) {
 		out[n-1].Bid += c.Bid
 		out[n-1].Ask += c.Ask
 	}
+	if len(out) == 0 {
+		return out, 0, 0, 0, false, false, nil
+	}
 	poc := 0
+	totalVol := 0.0
+	for i := range out {
+		totalVol += out[i].Bid + out[i].Ask
+		if out[i].Bid+out[i].Ask > out[poc].Bid+out[poc].Ask {
+			poc = i
+		}
+	}
+	avgRow := totalVol / float64(len(out))
+	zeroFloor := minVol
+	if zeroFloor <= 0 {
+		zeroFloor = avgRow * 0.5
+	}
 	for i := range out {
 		l := &out[i]
 		if i > 0 && out[i-1].key == l.key-1 {
 			below := out[i-1].Bid
-			l.buyHot = below > 0 && l.Ask >= fpImbalance*below
+			if below > 0 {
+				l.buyHot = l.Ask >= ratio*below && (minVol <= 0 || l.Ask >= minVol)
+			} else if l.Ask > 0 && zeroFloor > 0 && l.Ask >= zeroFloor {
+				l.buyHot = true
+			}
 		}
 		if i+1 < len(out) && out[i+1].key == l.key+1 {
 			above := out[i+1].Ask
-			l.sellHot = above > 0 && l.Bid >= fpImbalance*above
-		}
-		if l.Bid+l.Ask > out[poc].Bid+out[poc].Ask {
-			poc = i
+			if above > 0 {
+				l.sellHot = l.Bid >= ratio*above && (minVol <= 0 || l.Bid >= minVol)
+			} else if l.Bid > 0 && zeroFloor > 0 && l.Bid >= zeroFloor {
+				l.sellHot = true
+			}
 		}
 	}
-	return out, poc
+	// 70% Value Area expansion outward from POC (standard Market Profile rule).
+	val, vah := poc, poc
+	acc := out[poc].Bid + out[poc].Ask
+	target := totalVol * 0.70
+	for acc < target && (val > 0 || vah+1 < len(out)) {
+		upVol, dnVol := -1.0, -1.0
+		if vah+1 < len(out) {
+			upVol = out[vah+1].Bid + out[vah+1].Ask
+			if vah+2 < len(out) {
+				upVol += out[vah+2].Bid + out[vah+2].Ask
+			}
+		}
+		if val > 0 {
+			dnVol = out[val-1].Bid + out[val-1].Ask
+			if val > 1 {
+				dnVol += out[val-2].Bid + out[val-2].Ask
+			}
+		}
+		if upVol >= dnVol && vah+1 < len(out) {
+			vah++
+			acc += out[vah].Bid + out[vah].Ask
+			if acc < target && vah+1 < len(out) {
+				vah++
+				acc += out[vah].Bid + out[vah].Ask
+			}
+		} else if val > 0 {
+			val--
+			acc += out[val].Bid + out[val].Ask
+			if acc < target && val > 0 {
+				val--
+				acc += out[val].Bid + out[val].Ask
+			}
+		} else {
+			break
+		}
+	}
+	// Unfinished auctions: both passive & aggressive volume traded at the extreme.
+	unfLo := len(out) > 1 && out[0].Bid > 0 && out[0].Ask > 0
+	unfHi := len(out) > 1 && out[len(out)-1].Bid > 0 && out[len(out)-1].Ask > 0
+	// Stacked imbalances: 3+ contiguous price rows with same-side imbalance.
+	var stacks []fpStack
+	scan := func(bull bool) {
+		runStart := -1
+		for i := 0; i <= len(out); i++ {
+			hot := i < len(out) && ((bull && out[i].buyHot) || (!bull && out[i].sellHot))
+			cont := hot && runStart >= 0 && out[i].key == out[i-1].key+1
+			if cont {
+				continue
+			}
+			if runStart >= 0 && i-runStart >= 3 {
+				stacks = append(stacks, fpStack{low: runStart, high: i - 1, bull: bull})
+			}
+			if hot {
+				runStart = i
+			} else {
+				runStart = -1
+			}
+		}
+	}
+	scan(true)
+	scan(false)
+	return out, poc, val, vah, unfLo, unfHi, stacks
 }
 
 // rowStep is the price a footprint's row spans: the market's tick times 1,
@@ -813,7 +924,16 @@ func (f *fpFill) run(ctx context.Context, anchor <-chan market.Trade) {
 		if errors.Is(p.err, market.ErrTradeHistoryUnavailable) {
 			if source, ok := f.tf.(tradeRangeFeed); ok {
 				f.fillByTime(ctx, source, low, islands)
+				return
 			}
+			// Venues without paginated trade history (e.g. Bybit): seed the
+			// recent-trade snapshot once and mark earlier history unavailable.
+			if strings.HasPrefix(f.sym, "BYBIT:") {
+				if recent, err := f.tf.TradesFrom(ctx, f.sym, 0); err == nil && len(recent) > 0 {
+					f.deliver(recent, func(fp *footprint) { fp.cover(recent[0].T) })
+				}
+			}
+			f.deliver(nil, func(fp *footprint) { fp.historyLimited = true })
 			return
 		}
 		if p.err != nil {
@@ -1039,22 +1159,52 @@ func (p *pacer) hold(d time.Duration) {
 	p.mu.Unlock()
 }
 
-// fpHint is what the legend says of a footprint chart not showing one:
-// why, or that its trades are coming.
+// orderflowTier returns a compact badge and provenance description for sym's
+// effective Tier 1 / Tier 2 data availability.
+func (a *application) orderflowTier(sym string) (badge, detail string) {
+	if market.IsMT5(sym) {
+		switch market.MT5TickMode(sym) {
+		case "exchange":
+			if market.MT5HasBook(sym) {
+				return "T2", lang.T("MT5 Exchange prints + live DOM")
+			}
+			return "T1", lang.T("MT5 Exchange prints")
+		default:
+			return "T1·BBO", lang.T("MT5 quote-rule BBO (spread-filtered)")
+		}
+	}
+	if _, ok := a.tradesOf(sym); ok {
+		if _, bookOK := a.booksOf(sym); bookOK {
+			return "T2", lang.T("Live L2 order book + prints")
+		}
+		return "T1", lang.T("Live trade prints")
+	}
+	return "T0", lang.T("OHLC bar data only")
+}
+
+// fpHint is what the legend says of a footprint chart: its data tier, why it
+// is unavailable, or that its trades are coming.
 func (a *application) fpHint() string {
+	tier, _ := a.orderflowTier(a.symbol)
 	if _, ok := a.tradesOf(a.symbol); !ok {
-		return lang.T("Footprint charts are unavailable for this symbol")
+		return tier + " · " + lang.T("Footprint charts are unavailable for this symbol")
 	}
 	if a.view.spacing < fpBarSpacing {
-		return lang.T("Zoom in to see the footprint")
+		return tier + " · " + lang.T("Zoom in to see the footprint")
 	}
 	if fp := a.fp; fp == nil || !fp.complete(fp.need.Load(), a.intervalMs()) {
 		if fp != nil && fp.historyLimited {
-			return lang.T("Earlier trades are unavailable")
+			if strings.HasPrefix(a.symbol, "BYBIT:") {
+				return tier + " · " + lang.T("Bybit: recent & live trades")
+			}
+			return tier + " · " + lang.T("Earlier trades are unavailable")
 		}
-		return lang.T("Loading trades for the footprint…")
+		return tier + " · " + lang.T("Loading trades for the footprint…")
 	}
-	return a.fp.shortHint()
+	if hint := a.fp.shortHint(); hint != "" {
+		return tier + " · " + hint
+	}
+	return tier
 }
 
 // fpQty is a quantity in four characters or so: 1.2K, 57, 3.25, .25.
@@ -1195,6 +1345,19 @@ func (a *application) drawFootprint(p *ui.Painter, plot ui.Rect, k palette, bars
 	rowP := fp.step * float64(mult)
 	st := &a.set.Chart
 	ki := k.withInk(st, st.Background.or(k.bg))
+	mode := st.FPMode
+	if mode == "profile" {
+		numbers = false
+	}
+	imbRatio := st.FPImbRatio
+	if imbRatio <= 0 {
+		imbRatio = fpImbalance
+	}
+	imbMin := st.FPImbMin
+	showVA := !st.FPNoVA
+	showStacks := !st.FPNoStacked
+	showUnf := !st.FPNoUnfinished
+	showStats := !st.FPNoStats
 	for i := from; i <= to; i++ {
 		b := bars[i]
 		fb := fp.bars[b.T]
@@ -1202,7 +1365,8 @@ func (a *application) drawFootprint(p *ui.Painter, plot ui.Rect, k palette, bars
 			candles(i, i)
 			continue
 		}
-		levels, poc := fb.levelsCached(mult)
+		levels, poc := fb.levelsCachedOpts(mult, imbRatio, imbMin)
+		val, vah := fb.cachedVAL, fb.cachedVAH
 		xc := plot.X + v.x(i, plot.W, n)
 		left := snap(xc - colW/2)
 		cells := ui.Rect{X: left + 4, W: colW - 4}
@@ -1215,6 +1379,28 @@ func (a *application) drawFootprint(p *ui.Painter, plot ui.Rect, k palette, bars
 		p.Line(wx, snap(y(b.H)), wx, snap(y(b.L)), px, body)
 		ot, ob := snap(y(max(b.O, b.C))), snap(y(min(b.O, b.C)))
 		p.Fill(ui.Rect{X: left, Y: ot, W: 2 + px, H: max(ob-ot, px)}, body, 0)
+		// 70% Value Area bracket along the left edge of the bar's profile.
+		if showVA && len(levels) > 0 && vah >= val && vah < len(levels) {
+			vaTop := snap(y(float64(levels[vah].key+1) * rowP))
+			vaBot := snap(y(float64(levels[val].key) * rowP))
+			p.Fill(ui.Rect{X: cells.X - 1, Y: vaTop, W: 2, H: max(vaBot-vaTop, px)}, k.accent.Alpha(0.68), 0)
+		}
+		// Stacked imbalance S/R zones (3+ consecutive same-side hot rows).
+		if showStacks && len(fb.cachedStacks) > 0 {
+			extW := min(colW*0.35, 24)
+			for _, sk := range fb.cachedStacks {
+				stTop := snap(y(float64(levels[sk.high].key+1) * rowP))
+				stBot := snap(y(float64(levels[sk.low].key) * rowP))
+				sc := k.down
+				if sk.bull {
+					sc = k.up
+				}
+				zone := ui.Rect{X: cells.X, Y: stTop, W: cells.W + extW, H: max(stBot-stTop, px)}
+				p.Fill(zone, sc.Alpha(0.14), 0)
+				p.Line(zone.X, zone.Y, zone.X+zone.W, zone.Y, px, sc.Alpha(0.55))
+				p.Line(zone.X, zone.Y+zone.H, zone.X+zone.W, zone.Y+zone.H, px, sc.Alpha(0.55))
+			}
+		}
 		if !numbers {
 			most := 0.0
 			for _, l := range levels {
@@ -1232,41 +1418,115 @@ func (a *application) drawFootprint(p *ui.Painter, plot ui.Rect, k palette, bars
 					outline(p, ui.Rect{X: cells.X, Y: top, W: cells.W, H: h}, px, k.amber)
 				}
 			}
+			if showUnf && len(levels) > 0 {
+				if fb.cachedUnfHi {
+					top := snap(y(float64(levels[len(levels)-1].key+1) * rowP))
+					p.Line(cells.X, top, cells.X+cells.W, top, px*1.5, k.amber)
+				}
+				if fb.cachedUnfLo {
+					bot := snap(y(float64(levels[0].key) * rowP))
+					p.Line(cells.X, bot, cells.X+cells.W, bot, px*1.5, k.amber)
+				}
+			}
 			continue
 		}
-		most := 0.0
+		mostDelta, mostVol := 0.0, 0.0
 		for _, l := range levels {
-			most = max(most, math.Abs(l.Ask-l.Bid))
+			mostDelta = max(mostDelta, math.Abs(l.Ask-l.Bid))
+			mostVol = max(mostVol, l.Bid+l.Ask)
 		}
 		for j, l := range levels {
 			top, bot := snap(y(float64(l.key+1)*rowP)), snap(y(float64(l.key)*rowP))
 			r := ui.Rect{X: cells.X, Y: top, W: cells.W, H: max(bot-top-px, px)}
-			if d := l.Ask - l.Bid; most > 0 && d != 0 {
-				tint := k.down
-				if d > 0 {
-					tint = k.up
-				}
-				p.Fill(r, tint.Alpha(float32(0.08+0.32*math.Abs(d)/most)), 0)
-			}
-			if j == poc {
-				outline(p, r, px, k.amber)
-			}
 			cy := top + (bot-top)/2
-			sell, buy := k.text, k.text
-			sellWeight, buyWeight := 0, 0
-			if l.sellHot {
-				sell, sellWeight = ki.down, 700
+			switch mode {
+			case "delta":
+				d := l.Ask - l.Bid
+				if mostDelta > 0 && d != 0 {
+					tint := k.down
+					if d > 0 {
+						tint = k.up
+					}
+					p.Fill(r, tint.Alpha(float32(0.10+0.36*math.Abs(d)/mostDelta)), 0)
+				}
+				if j == poc {
+					outline(p, r, px, k.amber)
+				}
+				col, weight := k.text, 500
+				if d > 0 {
+					col = ki.up
+				} else if d < 0 {
+					col = ki.down
+				}
+				if l.buyHot || l.sellHot {
+					weight = 700
+				}
+				fp.labels.paint(p, d, size, weight, true, col, xm, cy, alignCenter)
+			case "volume":
+				tot := l.Bid + l.Ask
+				if mostVol > 0 && tot > 0 {
+					fillW := snap(cells.W * float32(tot/mostVol))
+					buyW := snap(fillW * float32(l.Ask/tot))
+					p.Fill(ui.Rect{X: cells.X, Y: r.Y, W: fillW - buyW, H: r.H}, k.down.Alpha(0.28), 0)
+					p.Fill(ui.Rect{X: cells.X + fillW - buyW, Y: r.Y, W: buyW, H: r.H}, k.up.Alpha(0.28), 0)
+				}
+				if j == poc {
+					outline(p, r, px, k.amber)
+				}
+				w := 500
+				if j == poc {
+					w = 700
+				}
+				fp.labels.paint(p, tot, size, w, false, k.text, xm, cy, alignCenter)
+			default: // Bid × Ask
+				if d := l.Ask - l.Bid; mostDelta > 0 && d != 0 {
+					tint := k.down
+					if d > 0 {
+						tint = k.up
+					}
+					p.Fill(r, tint.Alpha(float32(0.08+0.32*math.Abs(d)/mostDelta)), 0)
+				}
+				if j == poc {
+					outline(p, r, px, k.amber)
+				}
+				sell, buy := k.text, k.text
+				sellWeight, buyWeight := 0, 0
+				if l.sellHot {
+					sell, sellWeight = ki.down, 700
+				}
+				if l.buyHot {
+					buy, buyWeight = ki.up, 700
+				}
+				fp.labels.paint(p, l.Bid, size, sellWeight, false, sell, xm-3, cy, alignEnd)
+				fp.labels.paint(p, l.Ask, size, buyWeight, false, buy, xm+3, cy, alignStart)
 			}
-			if l.buyHot {
-				buy, buyWeight = ki.up, 700
-			}
-			fp.labels.paint(p, l.Bid, size, sellWeight, false, sell, xm-3, cy, alignEnd)
-			fp.labels.paint(p, l.Ask, size, buyWeight, false, buy, xm+3, cy, alignStart)
 		}
-		if len(levels) > 0 {
+		if showUnf && len(levels) > 0 {
+			if fb.cachedUnfHi {
+				top := snap(y(float64(levels[len(levels)-1].key+1) * rowP))
+				p.Line(cells.X, top, cells.X+cells.W, top, px*1.5, k.amber)
+			}
+			if fb.cachedUnfLo {
+				bot := snap(y(float64(levels[0].key) * rowP))
+				p.Line(cells.X, bot, cells.X+cells.W, bot, px*1.5, k.amber)
+			}
+		}
+		if len(levels) > 0 && showStats {
 			d := fb.Buy - fb.Sell
+			tot := fb.Buy + fb.Sell
 			low := snap(y(float64(levels[0].key) * rowP))
-			fp.labels.paint(p, d, size, 600, true, ki.move(d), xm, low+size, alignCenter)
+			rowH := size + 3
+			fp.labels.paint(p, d, size, 600, true, ki.move(d), xm, low+rowH, alignCenter)
+			if tot > 0 && colW >= 62 {
+				pct := d / tot * 100
+				sp := span(strconv.Itoa(int(math.Round(pct)))+"%", max(size-1, 8), ki.move(d).Alpha(0.85), 500)
+				if pct > 0 {
+					sp = span("+"+strconv.Itoa(int(math.Round(pct)))+"%", max(size-1, 8), ki.move(d).Alpha(0.85), 500)
+				}
+				tw, th := paintTextSize(p, 0, sp)
+				p.RichText(xm-tw/2, low+rowH*2-th/2, 0, sp)
+				fp.labels.paint(p, tot, max(size-1, 8), 400, false, k.muted, xm, low+rowH*3, alignCenter)
+			}
 		}
 	}
 }

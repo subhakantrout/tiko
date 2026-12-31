@@ -1317,9 +1317,9 @@ func (a *application) autoDialog(t *ui.Theme, k palette) {
 	}
 	size := c.Size()
 	a.tradingModal("auto-dialog", func() { at.Dialog = false }, func() bool { return at.Dialog }, func(backdrop, panel ui.Element) {
-		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
-
-		panel.Style(mygostyle.Width(func() float32 { return min(620, size.Get().Width-32) })).Style(mygostyle.Height(func() float32 { return min(620, size.Get().Height-48) })).Style(mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{Y: 12, Blur: 40, Color: mygostyle.RGBA(0, 0, 0, 0.35)})).Label(lang.T("Strategy auto trading"))
+		dialogBackdrop(backdrop)
+		panel.Style(mygostyle.Width(func() float32 { return min(620, size.Get().Width-32) }), mygostyle.Height(func() float32 { return min(620, size.Get().Height-48) }))
+		dialogCard(panel, 12).Label(lang.T("Strategy auto trading"))
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
 			dialogHeader(t, k, "Strategy auto trading", "Close", func() { at.Dialog, at.StrategyMenu = false, false; a.publishUI(); a.save() })
 			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(38), mygostyle.NoShrink(true), mygostyle.Padding(0, 22, 6, 22)).Children(func() {

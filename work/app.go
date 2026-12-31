@@ -257,11 +257,14 @@ type application struct {
 	ob         orderBookState
 	gex        gexState
 
-	// A template or a workspace being named, to keep.
-	tplNaming, tplFocus bool
-	tplName             string
-	wsNaming, wsFocus   bool
-	wsName              string
+	// A template, style template, or workspace being named, to keep.
+	tplNaming, tplFocus           bool
+	tplName                       string
+	styleTplMenu                  bool
+	styleTplNaming, styleTplFocus bool
+	styleTplName                  string
+	wsNaming, wsFocus             bool
+	wsName                        string
 
 	// A drawing's settings: the dialog, the drawing and its market's
 	// drawings as they were, for 取消 and 撤销, the tab, and its points'

@@ -252,6 +252,7 @@ func (a *application) desktopShell(sk skin, chart func(), watchCol *ui.Signal[fl
 				region(func(t *ui.Theme, k palette) { a.watchlist(t, k, watchCol) })
 			})
 		})
+		region(a.rightRail)
 	})
 }
 
@@ -434,7 +435,6 @@ func (a *application) toolbar(t *ui.Theme, k palette) {
 		right.Children(func() {
 			ui.DynamicOn(modelValue(a, func() updateStage { return a.upd.stage }).Get, func(updateStage) { a.updateBadge(t, k) })
 			a.snapshotButton(t, k)
-			ui.DynamicOn(modelValue(a, func() string { return a.set.Chart.Watchlist }).Get, func(string) { a.watchButton(t, k) })
 			a.gearButton(t, k)
 			type streamStatus struct {
 				state  int
@@ -491,12 +491,15 @@ func (a *application) toolbarLeft(t *ui.Theme, k palette) {
 		divider(k)
 	}
 	a.indicatorsButton(t, k)
+	divider(k)
 	a.alertsButton(t, k)
 	ui.DynamicOn(modelValue(a, func() [3]bool { return [3]bool{a.replay.active, a.replay.picking, len(a.live()) >= 2} }).Get, func([3]bool) { a.replayButton(t, k) })
+	divider(k)
 	ui.DynamicOn(modelValue(a, func() [2]bool { return [2]bool{a.set.Paper.On, len(a.set.Paper.Acct.Positions) > 0} }).Get, func([2]bool) { a.paperTopButton(t, k) })
 	a.toolsButton(t, k)
 	a.layoutButton(t, k)
 	if a.bar.fold < foldMore {
+		divider(k)
 		ui.DynamicOn(modelValue(a, func() [2]bool { return [2]bool{len(a.undo) > 0, len(a.redo) > 0} }).Get, func([2]bool) { a.undoButtons(t, k) })
 	}
 	ui.DynamicOn(modelValue(a, func() string { return fmt.Sprint(a.set.FavTop, a.favOn(), a.set.FavTools) }).Get, func(string) { a.favTopBar(t, k) })
@@ -506,7 +509,7 @@ func (a *application) toolbarLeft(t *ui.Theme, k palette) {
 const dragRoom = 80
 
 func divider(k palette) {
-	ui.Box().Style(mygostyle.Width(1), mygostyle.Height(20), mygostyle.NoShrink(true), mygostyle.Background(k.line))
+	ui.Box().Style(mygostyle.Width(1), mygostyle.Height(18), mygostyle.NoShrink(true), mygostyle.Margin(0, 3), mygostyle.Background(k.line.Alpha(0.85)))
 }
 
 // uiZoom is how much the window's content is zoomed, 1 for none.
@@ -579,10 +582,11 @@ func (a *application) headline(t *ui.Theme, k palette) {
 		nameW = max(nameW, float32(math.Ceil(float64(w)))+1)
 	}
 	ui.Row().Style(mygostyle.NoShrink(true), mygostyle.Gap(6), mygostyle.Padding(mygostyle.Pad(0, 14, 0, 6).Logical()), mygostyle.Align(mygostyle.Center)).Children(func() {
-		name := ui.Row().Key("headline-symbol").Style(mygostyle.NoShrink(true), mygostyle.Height(28), mygostyle.Padding(0, 6, 0, 6), mygostyle.Gap(5), mygostyle.Radius(6), mygostyle.Align(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("Change symbol")).Tooltip(a.tip(lang.T("Change symbol"), cmdSearch))
-		name.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+		name := ui.Row().Key("headline-symbol").Style(mygostyle.NoShrink(true), mygostyle.Height(28), mygostyle.Padding(0, 9, 0, 8), mygostyle.Gap(6), mygostyle.Radius(14), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line.Alpha(0.8)), mygostyle.Align(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("Change symbol")).Tooltip(a.tip(lang.T("Change symbol"), cmdSearch))
+		name.Style(mygostyle.Hover(mygostyle.Background(k.sel), mygostyle.BorderColor(k.text.Alpha(0.28))))
 		name.Children(func() {
-			ui.Text(base).Style(mygostyle.FontSize(15), mygostyle.FontWeight(700), mygostyle.SingleLine(true), mygostyle.NoShrink(true), mygostyle.Width(nameW))
+			ui.Icon(searchIcon).Style(mygostyle.Width(13), mygostyle.Height(13), mygostyle.NoShrink(true), mygostyle.TextColor(t.TextMuted))
+			ui.Text(base).Style(mygostyle.FontSize(14), mygostyle.FontWeight(700), mygostyle.SingleLine(true), mygostyle.NoShrink(true), mygostyle.Width(nameW))
 			ui.Icon(chevronIcon).Style(mygostyle.Width(9), mygostyle.Height(9), mygostyle.NoShrink(true), mygostyle.TextColor(t.TextMuted), mygostyle.Rotate(90))
 		})
 		name.OnClick(func() {
@@ -705,10 +709,13 @@ func (a *application) status(t *ui.Theme, k palette) {
 	}
 	row.Tooltip(text + " · " + a.feedTip(a.symbol))
 	row.Children(func() {
-		ui.Box().Style(mygostyle.Width(7), mygostyle.Height(7), mygostyle.Radius(3.5), mygostyle.Background(col))
-		if !folded {
-			ui.Text(text).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
-		}
+		pillRow := ui.Row().Style(mygostyle.Height(22), mygostyle.Padding(0, 8), mygostyle.Gap(6), mygostyle.Radius(11), mygostyle.Align(mygostyle.Center), mygostyle.Background(col.Alpha(0.12)), mygostyle.BorderWidth(1), mygostyle.BorderColor(col.Alpha(0.28)))
+		pillRow.Children(func() {
+			ui.Box().Style(mygostyle.Width(6), mygostyle.Height(6), mygostyle.Radius(3), mygostyle.Background(col))
+			if !folded {
+				ui.Text(text).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(600), mygostyle.TextColor(col), mygostyle.SingleLine(true))
+			}
+		})
 	})
 }
 
@@ -1101,8 +1108,8 @@ func (a *application) chart(t *ui.Theme, k palette) {
 			switch {
 			case len(a.bars) == 0 && a.err != "":
 				overlay().Children(func() {
-					ui.Text(lang.T("The bars did not load")).Style(mygostyle.FontSize(15), mygostyle.FontWeight(600))
-					ui.Text(a.err).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.MaxWidth(520), mygostyle.TextAlign(mygostyle.Center))
+					ui.Text(lang.T("The bars did not load")).Style(mygostyle.FontSize(15), mygostyle.FontWeight(600), mygostyle.TextColor(k.text))
+					ui.Text(a.err).Style(mygostyle.FontSize(12), mygostyle.TextColor(k.muted), mygostyle.MaxWidth(520), mygostyle.TextAlign(mygostyle.Center))
 					ui.Button(lang.T("Retry")).OnClick(func() {
 						a.open(a.symbol, a.interval)
 					})
@@ -1115,7 +1122,7 @@ func (a *application) chart(t *ui.Theme, k palette) {
 			case len(a.bars) == 0:
 				base, _ := a.names(a.symbol)
 				overlay().Children(func() {
-					ui.Text(lang.F("Loading %s …", base+a.after(a.symbol))).Style(mygostyle.FontSize(13), mygostyle.TextColor(t.TextMuted))
+					ui.Text(lang.F("Loading %s …", base+a.after(a.symbol))).Style(mygostyle.FontSize(13), mygostyle.TextColor(k.muted))
 				})
 			case a.view.offset < -1:
 				a.latestButton(k)
@@ -1169,7 +1176,7 @@ func (a *application) chart(t *ui.Theme, k palette) {
 		})
 	})
 	ui.Show(modelValue(a, func() bool { return cl.older }), func() {
-		ui.Text(lang.T("Loading earlier bars…")).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(14+a.edges.left), mygostyle.Bottom(timeH+10), mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted)).PassThrough(true)
+		ui.Text(lang.T("Loading earlier bars…")).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(14+a.edges.left), mygostyle.Bottom(timeH+10), mygostyle.FontSize(12), mygostyle.TextColor(k.muted)).PassThrough(true)
 	})
 }
 
@@ -1698,7 +1705,9 @@ func (a *application) glideStep(now time.Time, still bool) bool {
 // list's bar, whose 🔍 opens the symbol search; w is how wide it is.
 func (a *application) watchlist(t *ui.Theme, k palette, w *ui.Signal[float32]) {
 	if a.set.Chart.WatchFolded {
-		a.watchFoldStrip(t, k)
+		if a.phone {
+			a.watchFoldStrip(t, k)
+		}
 		return
 	}
 	panel(ui.Column().Key("watch-column"), k).Style(mygostyle.Width(w), mygostyle.Height(mygostyle.Fill), mygostyle.NoShrink(true)).Children(func() {
@@ -1761,7 +1770,7 @@ func (a *application) watchMaxWidth() float32 {
 	if a.winW <= 0 { // not built yet
 		return watchMaxW
 	}
-	room := a.winW - chartMinW
+	room := a.winW - chartMinW - rightRailW - panelGap
 	if a.set.OrderBook {
 		room -= orderBookWidth
 	}

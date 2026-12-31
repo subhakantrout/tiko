@@ -76,7 +76,7 @@ func (a *application) bottomBar(t *ui.Theme, k palette) {
 			required := used
 			ui.ButtonBase().Key("range-"+preset.key).Label(text).Style(mygostyle.Height(22), mygostyle.Padding(0, 8), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.TextColor(t.TextMuted), mygostyle.Hover(mygostyle.Background(k.hover), mygostyle.TextColor(t.Text)), mygostyle.Collapse(func() bool { width := row.Size().Get().Width; return width > 0 && width < required+clockWidth.Get() })).Children(func() { ui.Text(text).Style(font, mygostyle.SingleLine(true)) }).OnClick(func() { a.pickRange(preset) })
 		}
-		ui.Box().Style(mygostyle.Width(1), mygostyle.Height(16), mygostyle.NoShrink(true), mygostyle.Margin(0, 6), mygostyle.Background(k.line))
+		ui.Box().Style(mygostyle.Width(1), mygostyle.Height(14), mygostyle.NoShrink(true), mygostyle.Margin(0, 6), mygostyle.Background(k.line.Alpha(0.75)))
 		g := ui.ButtonBase().Key("goto-date").Style(mygostyle.Width(26), mygostyle.Height(22), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.TextColor(t.TextMuted), mygostyle.Hover(mygostyle.Background(k.hover), mygostyle.TextColor(t.Text))).Label(lang.T("Go to date")).Tooltip(a.tip(lang.T("Go to date"), cmdGoto))
 		if a.gotoOpen {
 			g.Style(mygostyle.Background(k.hover), mygostyle.TextColor(t.Text))
@@ -84,7 +84,7 @@ func (a *application) bottomBar(t *ui.Theme, k palette) {
 		g.Children(func() { ui.Icon(calendarIcon).Style(mygostyle.Width(15), mygostyle.Height(15)) }).OnClick(a.openGoto)
 		ui.Box().Style(mygostyle.Grow(1), mygostyle.MinWidth(0))
 		a.mt5BarButton(t, k)
-		ui.Box().Style(mygostyle.Width(1), mygostyle.Height(16), mygostyle.NoShrink(true), mygostyle.Margin(0, 4), mygostyle.Background(k.line))
+		ui.Box().Style(mygostyle.Width(1), mygostyle.Height(14), mygostyle.NoShrink(true), mygostyle.Margin(0, 4), mygostyle.Background(k.line.Alpha(0.75)))
 		pineOpen := a.ed != nil && a.ed.docked
 		pineText := lang.T("Pine Editor")
 		pineBtn := ui.ButtonBase().Key("pine-editor-toggle").Label(pineText).Tooltip(a.tip(pineText, cmdPineEditor)).Style(mygostyle.Height(22), mygostyle.Padding(0, 8), mygostyle.Gap(4), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.Hover(mygostyle.Background(k.hover)))
@@ -97,7 +97,7 @@ func (a *application) bottomBar(t *ui.Theme, k palette) {
 			ui.Icon(editIcon).Style(mygostyle.Width(13), mygostyle.Height(13), mygostyle.TextColor(pineInk))
 			ui.Text(pineText).Style(mygostyle.FontSize(12), mygostyle.FontWeight(500), mygostyle.TextColor(pineInk), mygostyle.SingleLine(true))
 		}).OnClick(a.togglePineEditor)
-		ui.Box().Style(mygostyle.Width(1), mygostyle.Height(16), mygostyle.NoShrink(true), mygostyle.Margin(0, 4), mygostyle.Background(k.line))
+		ui.Box().Style(mygostyle.Width(1), mygostyle.Height(14), mygostyle.NoShrink(true), mygostyle.Margin(0, 4), mygostyle.Background(k.line.Alpha(0.75)))
 		a.clockButton(t, k, zone, replay, clockWidth)
 	})
 }
@@ -260,9 +260,9 @@ func (a *application) gotoDialog(t *ui.Theme, k palette) {
 		return
 	}
 	dialogBase(&a.gotoOpen, func(backdrop, panel ui.Element) {
-		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
-
-		panel.Style(mygostyle.Width(340), mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{Y: 12, Blur: 40, Color: mygostyle.RGBA(0, 0, 0, 0.35)})).Label(lang.T("Go to date"))
+		dialogBackdrop(backdrop)
+		panel.Style(mygostyle.Width(360))
+		dialogCard(panel, 12).Label(lang.T("Go to date"))
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill)).Children(func() {
 			dialogHeader(t, k, "Go to date", "Close", func() { a.gotoOpen = false; a.publishUI() })
 			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(0, 20, 18, 20), mygostyle.Gap(8)).Children(func() {
@@ -281,16 +281,16 @@ func (a *application) gotoDialog(t *ui.Theme, k palette) {
 					}
 					ui.Text(lang.F("%s time, as 2026-12-02 09:30", zoneLabel(a.set.Chart.loc(), time.Now()))).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
 				})
-				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(8), mygostyle.Margin(6, 0, 0, 0)).Children(func() {
+				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(8), mygostyle.Margin(8, 0, 0, 0), mygostyle.Align(mygostyle.Center)).Children(func() {
 					ui.Box().Style(mygostyle.Grow(1))
-					ui.Button(lang.T("Cancel")).Key("goto-cancel").OnClick(func() {
+					modalCancelButton(lang.T("Cancel"), func() {
 						a.gotoOpen = false
 						a.publishUI()
-					})
+					}).Key("goto-cancel")
 					submit := func() {
 						a.submitGoto()
 					}
-					ui.PrimaryButton(lang.T("Go")).Key("goto-go").Label(lang.T("Go")).OnClick(submit)
+					modalOkButton(lang.T("Go"), submit).Key("goto-go")
 					in.OnSubmit(submit)
 				})
 			})

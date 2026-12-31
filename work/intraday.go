@@ -315,9 +315,9 @@ func (a *application) intradayDialog(t *ui.Theme, k palette) {
 	dialogBase(&open, func(backdrop, panel ui.Element) {
 		ui.DynamicOn(d.revision.Get, func(int) {
 			title := d.title(loc)
-			backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
-
-			panel.Style(mygostyle.Width(func() float32 { return min(880, size.Get().Width-60) })).Style(mygostyle.Height(func() float32 { return min(580, size.Get().Height-40) })).Style(mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{Y: 12, Blur: 40, Color: mygostyle.RGBA(0, 0, 0, 0.35)})).Label(title)
+			dialogBackdrop(backdrop)
+			panel.Style(mygostyle.Width(func() float32 { return min(880, size.Get().Width-60) }), mygostyle.Height(func() float32 { return min(580, size.Get().Height-40) }))
+			dialogCard(panel, 12).Label(title)
 			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
 				keyDayBefore.on(func() { a.shiftIntraday(-1) })
 				keyDayAfter.on(func() { a.shiftIntraday(1) })

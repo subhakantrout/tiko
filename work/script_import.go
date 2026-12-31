@@ -349,8 +349,9 @@ func (a *application) scriptImportDialog(t *ui.Theme, k palette) {
 	}
 	closeIt := a.closeScriptImport
 	dialogBase(&a.urlImport.Open, func(backdrop, panel ui.Element) {
-		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
-		panel.Style(mygostyle.Width(560), mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{Y: 12, Blur: 40, Color: mygostyle.RGBA(0, 0, 0, 0.35)})).Label(lang.T("Import from URL / Gist"))
+		dialogBackdrop(backdrop)
+		panel.Style(mygostyle.Width(560))
+		dialogCard(panel, 12).Label(lang.T("Import from URL / Gist"))
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill)).Children(func() {
 			dialogHeader(t, k, "Import from URL / Gist", "Close import", closeIt)
 			ui.DynamicOn(modelValue(a, func() int { return a.urlImport.rev }).Get, func(int) { a.scriptImportBody(t, k) })

@@ -33,15 +33,15 @@ type palette struct {
 // between Light, Dark, and Black themes.
 func chromePalette() palette {
 	k := palette{
-		strip: mygostyle.Hex("#0d111a"), bg: mygostyle.Hex("#181e2c"),
-		sel: mygostyle.Hex("#232d42"), field: mygostyle.Hex("#111622"),
-		chip: mygostyle.Hex("#252f44"), line: mygostyle.Hex("#273147"),
-		grid: mygostyle.RGBA(255, 255, 255, 0.05), hover: mygostyle.RGBA(255, 255, 255, 0.065),
-		chosen: mygostyle.RGBA(59, 130, 246, 0.24),
-		text:   mygostyle.Hex("#e6eaf2"), muted: mygostyle.Hex("#8f9bb3"), accent: mygostyle.Hex("#3b82f6"),
-		up: mygostyle.Hex("#10b981"), down: mygostyle.Hex("#ef4444"), amber: mygostyle.Hex("#f59e0b"),
-		cross: mygostyle.Hex("#9598a1"), label: mygostyle.Hex("#2c3548"), onLabel: mygostyle.Hex("#ffffff"),
-		axisBg: mygostyle.Hex("#151b27"), axisText: mygostyle.Hex("#9aa6be"), axisLine: mygostyle.Hex("#273147"),
+		strip: mygostyle.Hex("#000000"), bg: mygostyle.Hex("#0f0f11"),
+		sel: mygostyle.Hex("#24262d"), field: mygostyle.Hex("#18191d"),
+		chip: mygostyle.Hex("#1f2127"), line: mygostyle.Hex("#2a2e39"),
+		grid: mygostyle.RGBA(255, 255, 255, 0.045), hover: mygostyle.RGBA(255, 255, 255, 0.08),
+		chosen: mygostyle.RGBA(41, 98, 255, 0.22),
+		text:   mygostyle.Hex("#e2e5ec"), muted: mygostyle.Hex("#868993"), accent: mygostyle.Hex("#2962ff"),
+		up: mygostyle.Hex("#089981"), down: mygostyle.Hex("#f23645"), amber: mygostyle.Hex("#f59e0b"),
+		cross: mygostyle.Hex("#9598a1"), label: mygostyle.Hex("#1e222d"), onLabel: mygostyle.Hex("#ffffff"),
+		axisBg: mygostyle.Hex("#0c0d10"), axisText: mygostyle.Hex("#9598a1"), axisLine: mygostyle.Hex("#262932"),
 	}
 	k.bodyUp, k.bodyDown = k.up, k.down
 	return k
@@ -77,21 +77,21 @@ func (st *style) palette(dark bool) palette {
 func themePalette(dark bool) palette {
 	if dark {
 		return palette{
-			bg: mygostyle.Hex("#131722"), sel: mygostyle.Hex("#1e222d"), strip: mygostyle.Hex("#0d111a"), line: mygostyle.Hex("#2a2e39"), grid: mygostyle.RGBA(255, 255, 255, 0.045),
-			field: mygostyle.Hex("#1e222d"), chip: mygostyle.Hex("#252f44"), hover: mygostyle.RGBA(255, 255, 255, 0.05), chosen: mygostyle.RGBA(59, 130, 246, 0.22),
-			text: mygostyle.Hex("#d1d4dc"), muted: mygostyle.Hex("#787b86"), accent: mygostyle.Hex("#3b82f6"),
-			up: mygostyle.Hex("#26a69a"), down: mygostyle.Hex("#ef5350"), amber: mygostyle.Hex("#f59e0b"),
-			cross: mygostyle.Hex("#9598a1"), label: mygostyle.Hex("#2c3548"), onLabel: mygostyle.Hex("#ffffff"),
-			axisBg: mygostyle.Hex("#151b27"), axisText: mygostyle.Hex("#9aa6be"), axisLine: mygostyle.Hex("#273147"),
+			bg: mygostyle.Hex("#0f1218"), sel: mygostyle.Hex("#1e222d"), strip: mygostyle.Hex("#000000"), line: mygostyle.Hex("#2a2e39"), grid: mygostyle.RGBA(255, 255, 255, 0.045),
+			field: mygostyle.Hex("#18191d"), chip: mygostyle.Hex("#1f2127"), hover: mygostyle.RGBA(255, 255, 255, 0.07), chosen: mygostyle.RGBA(41, 98, 255, 0.22),
+			text: mygostyle.Hex("#d1d4dc"), muted: mygostyle.Hex("#868993"), accent: mygostyle.Hex("#2962ff"),
+			up: mygostyle.Hex("#089981"), down: mygostyle.Hex("#f23645"), amber: mygostyle.Hex("#f59e0b"),
+			cross: mygostyle.Hex("#9598a1"), label: mygostyle.Hex("#1e222d"), onLabel: mygostyle.Hex("#ffffff"),
+			axisBg: mygostyle.Hex("#0c0d10"), axisText: mygostyle.Hex("#9598a1"), axisLine: mygostyle.Hex("#262932"),
 		}
 	}
 	return palette{
-		bg: mygostyle.Hex("#ffffff"), sel: mygostyle.Hex("#eef2f8"), strip: mygostyle.Hex("#0d111a"), line: mygostyle.Hex("#d8dee9"), grid: mygostyle.RGBA(15, 23, 42, 0.055),
-		field: mygostyle.Hex("#f0f3fa"), chip: mygostyle.Hex("#e8edf5"), hover: mygostyle.RGBA(15, 23, 42, 0.05), chosen: mygostyle.RGBA(59, 130, 246, 0.14),
-		text: mygostyle.Hex("#131722"), muted: mygostyle.Hex("#5b6474"), accent: mygostyle.Hex("#2563eb"),
+		bg: mygostyle.Hex("#ffffff"), sel: mygostyle.Hex("#eef2f8"), strip: mygostyle.Hex("#000000"), line: mygostyle.Hex("#d8dee9"), grid: mygostyle.RGBA(15, 23, 42, 0.055),
+		field: mygostyle.Hex("#f0f3fa"), chip: mygostyle.Hex("#e8edf5"), hover: mygostyle.RGBA(15, 23, 42, 0.05), chosen: mygostyle.RGBA(41, 98, 255, 0.14),
+		text: mygostyle.Hex("#131722"), muted: mygostyle.Hex("#5b6474"), accent: mygostyle.Hex("#2962ff"),
 		up: mygostyle.Hex("#089981"), down: mygostyle.Hex("#f23645"), amber: mygostyle.Hex("#d97706"),
 		cross: mygostyle.Hex("#787b86"), label: mygostyle.Hex("#181e2c"), onLabel: mygostyle.Hex("#ffffff"),
-		axisBg: mygostyle.Hex("#151b27"), axisText: mygostyle.Hex("#9aa6be"), axisLine: mygostyle.Hex("#273147"),
+		axisBg: mygostyle.Hex("#0c0d10"), axisText: mygostyle.Hex("#9598a1"), axisLine: mygostyle.Hex("#262932"),
 	}
 }
 
