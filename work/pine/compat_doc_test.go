@@ -147,8 +147,8 @@ records what it says. ` + "`go test ./pine`" + ` fails while this file and the c
   where a new bar arrives. Without a data source (` + "`pinecheck`" + `) such a call
   stops the script with an error instead of falling back to the chart's bars.
 - Symbols follow Tiko's names: ` + "`BINANCE:ETHUSDT`" + ` is ` + "`ETHUSDT`" + `,
-  ` + "`NASDAQ:AAPL`" + ` is ` + "`US:AAPL`" + `, ` + "`OANDA:XAUUSD`" + ` is ` + "`Oanda:XAUUSD`" + `;
-  ` + "`TVC:DXY`" + ` and ` + "`US:SPY`" + ` are used as written.
+  ` + "`BYBIT:BTCUSDT`" + `, ` + "`GATE:BTC_USDT.P`" + `, ` + "`MT5:GOLD`" + `,
+  ` + "`FX:EURUSD`" + `, ` + "`NSE:RELIANCE`" + `, and ` + "`TVC:DXY`" + ` are used as written.
 - A Bar Replay gives ` + "`request.security`" + ` only the bars closed by the replay's bar.
 - ` + "`request.security_lower_tf`" + ` evaluates a scalar number, bool, color or string,
   or a numeric tuple, on real requested bars. It returns one array per expression
